@@ -1,0 +1,1419 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+<title>Shadows Map</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1d2130">
+<script>
+// Même fichier pour deux sites : sur mamita-shine.github.io, l'app s'appelle « Mamita Shine » et prend ses
+// propres icônes et son manifeste. Pour tester ailleurs : ?app=mamita-shine ou ?app=shadows-map
+const APP_ID = new URLSearchParams(location.search).get("app")
+  || (location.hostname.startsWith("mamita-shine.") ? "mamita-shine" : "shadows-map");
+const APP_NAME = APP_ID === "mamita-shine" ? "Mamita Shine" : "Shadows Map";
+// ICON_V : à augmenter quand une icône change, pour que les navigateurs ne gardent pas l'ancienne en cache
+// (même numéro à reporter dans les « ?v= » des deux manifestes)
+const ICON_V = 8;
+{
+  const files = APP_ID !== "mamita-shine" ? {} : { "favicon.svg": "mamita-shine-favicon.svg", "icon-192.png": "mamita-shine-icon-192.png",
+    "apple-touch-icon.png": "mamita-shine-apple-touch-icon.png", "manifest.webmanifest": "mamita-shine.webmanifest" };
+  document.title = APP_NAME;
+  for (const l of document.querySelectorAll("link[rel=icon], link[rel=apple-touch-icon], link[rel=manifest]")) {
+    const name = l.getAttribute("href");
+    l.setAttribute("href", `${files[name] || name}?v=${ICON_V}`);
+  }
+}
+</script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: carte plein écran, panneau flottant en bas à gauche (pleine largeur sur mobile) */
+:root {
+  --bg: #eef0ea; --panel: rgba(250,249,244,.96); --fg: #1d2130; --muted: #5d6272; --line: #d9dbd2;
+  --sun: #e39b26; --shade: #2b3166; --night: #1b1f3a; --sky: #bcd3e6; --chip: #ecebe3;
+  --font-ui: "Familjen Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-num: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #12141c; --panel: rgba(24,26,36,.96); --fg: #e8e6df; --muted: #9a9eac; --line: #33364a;
+  --sun: #f0b04a; --shade: #6a72c9; --night: #0b0d18; --sky: #3a5878; --chip: #2a2d3d; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #12141c; --panel: rgba(24,26,36,.96); --fg: #e8e6df; --muted: #9a9eac; --line: #33364a;
+  --sun: #f0b04a; --shade: #6a72c9; --night: #0b0d18; --sky: #3a5878; --chip: #2a2d3d; color-scheme: dark }
+
+/* La page ne défile jamais : sur téléphone, glisser sur la carte ne doit pas emporter le panneau */
+html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none }
+body { position: fixed; inset: 0; background: var(--bg); color: var(--fg); font-family: var(--font-ui); font-size: 14px }
+/* absolute et non fixed : un élément fixed isole ses enfants, et la liste des fonds resterait sous le panneau */
+#map { position: absolute; inset: 0; background: var(--bg) }
+.leaflet-image-layer.relief { image-rendering: auto }
+#night { position: absolute; inset: 0; z-index: 450; pointer-events: none; background: rgb(8,12,48); opacity: 0 }
+/* Lueur orangée du côté du soleil, au lever et au coucher */
+#glow { position: absolute; inset: 0; z-index: 451; pointer-events: none; opacity: 0 }
+/* Icône du soleil à droite de l'heure */
+#sun { flex: none; width: 24px; height: 24px; margin-left: -2px }
+#sun svg { display: block; width: 100%; height: 100%; overflow: visible }
+#sun .core { fill: var(--core); stroke: rgba(255,255,255,.85); stroke-width: 1.5 }
+#sun .beams { stroke: var(--rim); stroke-width: 2.8; stroke-linecap: round }
+#sun .arrow { fill: none; stroke: rgba(120,45,0,.85); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round }
+#sun .hz { stroke: var(--muted); stroke-width: 2; stroke-linecap: round }
+
+.panel {
+  position: fixed; z-index: 1000; left: max(12px, env(safe-area-inset-left, 0px));
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px)); width: 400px; max-width: calc(100% - 24px);
+  box-sizing: border-box; padding: 10px 12px; display: grid; gap: 8px;
+  background: var(--panel); backdrop-filter: blur(8px); border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: 0 8px 28px rgba(10,12,30,.22);
+}
+#status { font-size: 11px; color: var(--muted); text-align: right; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.settings {
+  position: absolute; z-index: 1001; top: calc(10px + env(safe-area-inset-top, 0px)); right: calc(56px + env(safe-area-inset-right, 0px));
+  display: grid; gap: 10px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 10px; box-shadow: 0 8px 20px rgba(10,12,30,.25);
+}
+.settings[hidden] { display: none }
+.settings label { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted) }
+.settings input[type=range] { width: 120px }
+.settings { max-height: calc(100dvh - 20px); overflow-y: auto; overscroll-behavior: contain }
+.trail-settings { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line) }
+.trail-settings[hidden] { display: none }
+.lg-head { font-size: 12px; font-weight: 600 }
+.legend { display: grid; gap: 2px; font-size: 11px; color: var(--muted) }
+.legend .lg-title { margin-top: 4px; font-weight: 600; color: var(--fg) }
+.legend .lg-item { display: flex; align-items: center; gap: 6px }
+.legend svg { width: 22px; height: 6px; flex: none }
+.legend line { stroke-width: 3; stroke-linecap: butt }
+/* Liste des calques : deux catégories, fonds de carte et itinéraires */
+.leaflet-control-layers-base::before, .leaflet-control-layers-overlays::before {
+  display: block; margin-bottom: 2px; font-weight: 700; color: #333 }
+.leaflet-control-layers-base::before { content: "Fonds de carte" }
+.leaflet-control-layers-overlays::before { content: "Itinéraires" }
+/* Boutons de carte : même taille que le zoom (30 px), icône centrée */
+.leaflet-bar a.map-btn { display: grid; place-items: center; cursor: pointer; color: #333 }
+.leaflet-bar a.map-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
+.leaflet-bar a.map-btn.on { color: #1a73e8 }
+.leaflet-control-layers-toggle, .leaflet-touch .leaflet-control-layers-toggle { width: 30px; height: 30px; background-size: 18px }
+/* Même cadre que les autres boutons de carte (34 px) : sorti de la carte, le bouton perd le style .leaflet-touch */
+.map-corner .leaflet-control-layers, .map-corner .leaflet-bar { border: 2px solid rgba(0,0,0,.2); background-clip: padding-box; border-radius: 4px; box-shadow: none }
+.map-corner .leaflet-bar a { width: 30px; height: 30px; line-height: 30px }
+.leaflet-top { z-index: 1001 }  /* la liste des fonds passe au-dessus du panneau */
+.map-corner { position: fixed; z-index: 1002; font: 12px/1.5 "Helvetica Neue", Arial, Helvetica, sans-serif }
+.map-corner .leaflet-control-layers-list { height: auto !important; max-height: calc(100dvh - 56px); overflow-y: auto; overflow-x: hidden; padding-bottom: 8px;
+  overscroll-behavior: contain; touch-action: pan-y; -webkit-overflow-scrolling: touch }
+.leaflet-control-layers-list { padding-top: 22px }
+.fav-label { padding: 1px 5px; border: 0; border-radius: 4px; background: rgba(255,255,255,.85); box-shadow: 0 1px 3px rgba(0,0,0,.3);
+  font: 600 11px var(--font-ui, sans-serif); color: #1d2130 }
+.fav-label::before { display: none }
+.layers-close { display: none; position: absolute; top: 2px; right: 2px; z-index: 1; width: 28px; height: 28px; border: 0; background: transparent; font-size: 15px; color: #555; cursor: pointer }
+.leaflet-control-layers-expanded .layers-close { display: block }
+.panel.collapsed .more { display: none }
+.panel.collapsed { gap: 2px }
+/* Barre de saisie du panneau : glisser vers le haut / le bas pour l'agrandir / le réduire */
+.grab { position: relative; height: 26px; margin: -10px -12px -8px; touch-action: none; cursor: grab; user-select: none }
+.grab::before { content: ""; position: absolute; left: 50%; top: 9px; width: 72px; height: 7px; margin-left: -36px; background: var(--line);
+  clip-path: polygon(0 0, 100% 0, 50% 100%) }
+.panel.collapsed .grab::before { clip-path: polygon(0 100%, 100% 100%, 50% 0) }
+
+button { font: inherit; color: var(--fg) }
+.icon-btn, .play, .step {
+  border: 1px solid var(--line); background: transparent; cursor: pointer; border-radius: 8px;
+  display: inline-grid; place-items: center; padding: 0; height: 30px; min-width: 30px;
+}
+.step { padding: 0 8px; font-size: 12px; font-family: var(--font-num) }
+.icon-btn:hover, .play:hover, .step:hover { border-color: var(--sun) }
+.icon-btn svg, .play svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2 }
+.play svg { fill: currentColor; stroke: none; width: 11px; height: 11px }
+.play { border-radius: 50% }
+.play .i-pause, .play[aria-pressed="true"] .i-play { display: none }
+.play[aria-pressed="true"] .i-pause { display: inline }
+.play[aria-pressed="true"], #btnStar.on { background: var(--sun); border-color: var(--sun); color: #1d2130 }
+#btnStar { font-size: 16px; line-height: 1 }
+
+.place { display: flex; gap: 6px }
+.search { position: relative; flex: 1; min-width: 0 }
+.search input {
+  width: 100%; box-sizing: border-box; height: 30px; padding: 0 10px; border-radius: 8px;
+  border: 1px solid var(--line); background: transparent; color: var(--fg); font: inherit;
+}
+.results {
+  position: absolute; left: 0; right: 0; bottom: 34px; z-index: 5; margin: 0; padding: 4px; list-style: none;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; max-height: 260px; overflow: auto;
+  box-shadow: 0 8px 20px rgba(10,12,30,.25);
+}
+.results li { display: flex; align-items: center }
+.results button { border: 0; background: transparent; cursor: pointer; text-align: left; border-radius: 6px }
+.results .res-main { flex: 1; padding: 6px 8px; display: grid; min-width: 0 }
+.results .res-main:hover, .results .res-main:focus-visible { background: var(--chip) }
+.results .sub { font-size: 11px; color: var(--muted) }
+.results .res-star { width: 30px; height: 30px; font-size: 16px; color: var(--muted) }
+.results .res-star.on { color: var(--sun) }
+/* Mobile, saisie du lieu : le champ se détache du panneau (masqué) et flotte juste au-dessus du clavier.
+   backdrop-filter est retiré car il ferait du panneau le repère du position: fixed */
+.panel.typing { visibility: hidden; backdrop-filter: none }
+.panel.typing .place {
+  visibility: visible; position: fixed; z-index: 5; left: 8px; right: 8px; bottom: var(--kb, 8px);
+  padding: 8px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line);
+  box-shadow: 0 8px 28px rgba(10,12,30,.3);
+}
+#placeInfo { font-size: 13px; line-height: 1.45; padding: 5px 8px; border-radius: 8px; background: var(--chip) }
+#placeInfo b { font-family: var(--font-num); font-weight: 500 }
+#placeInfo strong { font-weight: 600 }
+#placeInfo .sub { color: var(--muted); font-size: 12px }
+
+.chips { display: flex; gap: 6px; flex-wrap: wrap }
+.chips:empty { display: none }
+.chip { display: inline-flex; align-items: center; border-radius: 99px; background: var(--chip); border: 1px solid var(--line); touch-action: none; user-select: none }
+.chip.active { border-color: var(--sun) }
+.chip.dragging { opacity: .8; z-index: 2; position: relative }
+.chip.drop { outline: 2px dashed var(--sun) }
+.chip button { border: 0; background: transparent; cursor: pointer; font-size: 12px }
+.chip .fav-main { padding: 4px 4px 4px 10px }
+.chip .fav-del { padding: 4px 8px 4px 4px; color: var(--muted) }
+.chip input { border: 0; background: transparent; color: var(--fg); font: inherit; font-size: 12px; padding: 4px 10px; width: 120px }
+
+.row { display: grid; gap: 4px }
+.row-head { display: flex; align-items: center; gap: 6px }
+.row-head output { font-family: var(--font-num); font-size: 15px; font-weight: 500 }
+/* Date affichée en jj.mm.aaaa ; le champ date natif, invisible par-dessus, ouvre le calendrier */
+.date-pick {
+  position: relative; flex: 1; min-width: 0; height: 30px; box-sizing: border-box; border: 1px solid var(--line);
+  border-radius: 8px; display: flex; align-items: center; justify-content: center; gap: 5px;
+  font-family: var(--font-num); font-size: 12px; white-space: nowrap;
+}
+.date-pick input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; border: 0; padding: 0; cursor: pointer }
+#weekday { font-size: 11px; color: var(--muted) }
+input[type=range] { width: 100%; margin: 0; accent-color: var(--sun) }
+.day-strip { position: relative; height: 26px; touch-action: none; cursor: ew-resize; user-select: none }
+.day-strip canvas { position: absolute; inset: 0; width: 100%; height: 100% }
+:focus-visible { outline: 2px solid var(--sun); outline-offset: 2px }
+
+.strip { position: relative; height: 38px }
+.strip canvas { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 6px }
+.strip input { position: absolute; inset: 0; height: 100%; opacity: 0; cursor: ew-resize }
+.ticks { position: relative; height: 12px; font-family: var(--font-num); font-size: 10px; color: var(--muted) }
+.ticks span { position: absolute; top: 0; white-space: nowrap }
+
+.pill { display: inline-block; padding: 1px 7px; border-radius: 99px; font-size: 11px; font-weight: 600; margin-right: 4px }
+.pill.sun { background: var(--sun); color: #1d2130 }
+.pill.shade { background: var(--shade); color: #fff }
+.pill.night { background: var(--night); color: #e8e6df }
+
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden }
+.seg button { border: 0; background: transparent; font-size: 12px; padding: 5px 10px; cursor: pointer }
+.seg button[aria-pressed="true"] { background: var(--fg); color: var(--bg) }
+
+@media (max-width: 520px) {
+  .panel { left: 0; right: 0; bottom: 0; width: auto; max-width: none; border-radius: 14px 14px 0 0; border-bottom: 0;
+    padding: 10px max(12px, env(safe-area-inset-right, 0px)) 4px max(12px, env(safe-area-inset-left, 0px)); gap: 8px }
+}
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<aside class="panel collapsed" id="panel" aria-label="Shadows Map">
+  <div class="grab" id="grab" role="button" aria-expanded="false" title="Appuyer ou glisser pour agrandir ou réduire le panneau">
+  </div>
+  <div class="place more">
+    <div class="search">
+      <input id="search" type="search" placeholder="Rechercher un lieu…" autocomplete="off" enterkeyhint="search" aria-label="Rechercher un lieu">
+      <ul id="results" class="results" hidden></ul>
+    </div>
+    <button class="icon-btn" id="btnGps" title="Ma position"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+    <button class="icon-btn" id="btnStar" title="Ajouter ce lieu aux favoris">☆</button>
+  </div>
+  <div id="favs" class="chips more" aria-label="Favoris"></div>
+  <div id="placeInfo" class="more">Clique sur la carte ou cherche un lieu.</div>
+
+  <div class="row more">
+    <div class="row-head">
+      <button class="step" id="prevDay" title="Jour précédent">−1 j</button>
+      <label class="date-pick"><span id="weekday"></span><span id="dateText"></span>
+        <input type="date" id="dateInput" aria-label="Date"></label>
+      <button class="step" id="nextDay" title="Jour suivant">+1 j</button>
+      <button class="step" id="today" title="Revenir à aujourd'hui">Auj.</button>
+      <button class="play" id="playYear" aria-pressed="false" title="Faire défiler l'année"><svg class="i-play" viewBox="0 0 10 10"><path d="M2 1l7 4-7 4z"/></svg><svg class="i-pause" viewBox="0 0 10 10"><path d="M2 1h2.2v8H2zM5.8 1H8v8H5.8z"/></svg></button>
+    </div>
+    <div class="day-strip" id="dayStrip" tabindex="0" role="slider" aria-label="Jour de l'année"><canvas id="dayCanvas"></canvas></div>
+  </div>
+
+  <div class="row">
+    <div class="row-head">
+      <output id="timeLabel">–</output>
+      <span id="sun" aria-hidden="true"></span>
+      <span id="status"></span>
+      <button class="play" id="playDay" aria-pressed="false" title="Faire défiler la journée"><svg class="i-play" viewBox="0 0 10 10"><path d="M2 1l7 4-7 4z"/></svg><svg class="i-pause" viewBox="0 0 10 10"><path d="M2 1h2.2v8H2zM5.8 1H8v8H5.8z"/></svg></button>
+    </div>
+    <div class="strip">
+      <canvas id="strip"></canvas>
+      <input type="range" id="time" min="0" max="1000" step="1" aria-label="Heure de la journée">
+    </div>
+    <div class="ticks" id="ticks"></div>
+  </div>
+
+</aside>
+
+<!-- Réglages d'affichage, ouverts par l'icône ⚙ sur la carte -->
+<div class="settings" id="settings" hidden>
+  <div class="seg" role="group" aria-label="Rendu des ombres">
+    <button id="modeHard" aria-pressed="true">Ombre nette</button>
+    <button id="modeSoft" aria-pressed="false">Nuancé</button>
+  </div>
+  <label for="opacity">Opacité <input type="range" id="opacity" min="0.15" max="0.9" step="0.05" value="0.55"></label>
+  <div id="trailSettings" class="trail-settings" hidden>
+    <div class="lg-head">Itinéraires</div>
+    <label for="trailOpacity">Opacité <input type="range" id="trailOpacity" min="0.1" max="1" step="0.05" value="0.6"></label>
+    <div id="trailLegend" class="legend"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+"use strict";
+const rad = Math.PI / 180;
+const REACH = 12000;          // portée max des ombres prise en compte (m)
+const EARTH = 40075016.686;
+const STORE_KEY = "ombres-relief.v1";
+const $ = id => document.getElementById(id);
+const setStatus = s => { $("status").textContent = s; };
+
+// ---------- Position du soleil (approximation NOAA, ~0.1°) ----------
+function sunPosition(date, lat, lon) {
+  const d = date.getTime() / 86400000 + 2440587.5 - 2451545.0;
+  const g = (357.529 + 0.98560028 * d) * rad;
+  const q = 280.459 + 0.98564736 * d;
+  const L = (q + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * rad;
+  const e = (23.439 - 0.00000036 * d) * rad;
+  const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L));
+  const dec = Math.asin(Math.sin(e) * Math.sin(L));
+  const gmst = ((18.697374558 + 24.06570982441908 * d) % 24 + 24) % 24;
+  const H = gmst * 15 * rad + lon * rad - ra;
+  const la = lat * rad;
+  let alt = Math.asin(Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(H));
+  const az = Math.atan2(-Math.sin(H), Math.tan(dec) * Math.cos(la) - Math.sin(la) * Math.cos(H));
+  const altDeg = alt / rad;
+  if (altDeg > -1) alt += (1.02 / Math.tan((altDeg + 10.3 / (altDeg + 5.11)) * rad) / 60) * rad; // réfraction
+  return { alt, az: (az + 2 * Math.PI) % (2 * Math.PI) };
+}
+
+// Obscurité de la nuit selon la hauteur du soleil : rien de jour, puis crépuscules civil (0 → −6°),
+// nautique (−6 → −12°) et astronomique (−12 → −18°). La durée de la transition découle donc
+// directement de la latitude et de la saison.
+const NIGHT_MAX = 0.62;
+function nightLevel(altDeg) {
+  const pts = [[0.5, 0], [0, 0.08], [-6, 0.42], [-12, 0.85], [-18, 1]];
+  if (altDeg >= pts[0][0]) return 0;
+  for (let i = 1; i < pts.length; i++) if (altDeg >= pts[i][0]) {
+    const [a0, v0] = pts[i - 1], [a1, v1] = pts[i];
+    return v0 + (v1 - v0) * (a0 - altDeg) / (a0 - a1);
+  }
+  return 1;
+}
+// ---------- Fuseau horaire du lieu ----------
+const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const fmtCache = {};
+function tzParts(ms, tz) {
+  const f = fmtCache[tz] || (fmtCache[tz] = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+  const p = {};
+  for (const x of f.formatToParts(new Date(ms))) p[x.type] = +x.value;
+  return p;
+}
+function tzOffsetMin(ms, tz) {  // avance du fuseau sur UTC, en minutes
+  const p = tzParts(ms, tz);
+  return Math.round((Date.UTC(p.year, p.month - 1, p.day, p.hour % 24, p.minute, p.second) - ms) / 60000);
+}
+
+// ---------- État ----------
+const state = {
+  year: 2026, day: 0, minute: 600,
+  mode: 0, opacity: 0.55, base: "topo",
+  overlays: [],       // surcouches cochées (sentiers)
+  trailOpacity: 0.6,
+  tz: browserTz,
+  place: null,        // { name, region, lat, lon, tz }
+  favs: [],
+  pointSeries: null,  // soleil (1) / ombre (0) au lieu, pas de 5 min
+  pointElev: null,
+  sunSeries: null,    // hauteur du soleil (rad) au lieu, pas de 5 min
+};
+const isLeap = y => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+const fmtMin = m => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+const fmtDur = m => `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}`;
+
+function save() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify({ favs: state.favs, place: state.place, base: state.base, overlays: state.overlays, trailOpacity: state.trailOpacity, mode: state.mode, opacity: state.opacity, seeded: true })); }
+  catch { /* stockage indisponible */ }
+}
+const DEFAULT_FAVS = [
+  { name: "Château de Rosamur", region: "Chemin des Charmilles 9, Lausanne", lat: 46.53099, lon: 6.62262, tz: "Europe/Zurich" },
+  { name: "La Fouly", region: "Canton du Valais, Suisse", lat: 45.9336, lon: 7.0977, tz: "Europe/Zurich" },
+  { name: "Les Plans-sur-Bex", region: "Canton de Vaud, Suisse", lat: 46.2546, lon: 7.1007, tz: "Europe/Zurich" },
+];
+let seeded = false;
+try {
+  const s = JSON.parse(localStorage.getItem(STORE_KEY) || "null");
+  if (s) Object.assign(state, { favs: s.favs || [], place: s.place || null, base: s.base || "topo", overlays: s.overlays || [], trailOpacity: s.trailOpacity || 0.6, mode: s.mode || 0, opacity: s.opacity || 0.55 });
+  seeded = !!s?.seeded;
+} catch { /* ignore */ }
+// Favoris par défaut, ajoutés une seule fois : ceux qu'on supprime ensuite ne reviennent pas
+if (!seeded) state.favs = [...DEFAULT_FAVS.filter(d => !state.favs.some(f => Math.abs(f.lat - d.lat) < 1e-3 && Math.abs(f.lon - d.lon) < 1e-3)), ...state.favs];
+// L'ancien favori par défaut « Lausanne » (centre-ville) devient le Château de Rosamur
+{
+  const isOldLausanne = p => p && p.name === "Lausanne" && Math.abs(p.lat - 46.5197) < 1e-3 && Math.abs(p.lon - 6.6323) < 1e-3;
+  state.favs = state.favs.map(f => isOldLausanne(f) ? { ...DEFAULT_FAVS[0] } : f);
+  if (isOldLausanne(state.place)) state.place = { ...DEFAULT_FAVS[0] };
+}
+if (!state.place) state.place = { ...DEFAULT_FAVS[1] };
+state.tz = state.place.tz || browserTz;
+
+// Heure locale du lieu (minutes depuis minuit) → instant réel
+let dayCache = null;
+function dateAt(min) {
+  const key = `${state.year}-${state.day}-${state.tz}`;
+  if (!dayCache || dayCache.key !== key) {
+    const base = Date.UTC(state.year, 0, 1 + state.day);
+    const o0 = tzOffsetMin(base, state.tz), o1 = tzOffsetMin(base + 86400000, state.tz);
+    dayCache = { key, base, o0, same: o0 === o1 };
+  }
+  const { base, o0, same } = dayCache;
+  const wall = base + min * 60000;
+  return new Date(wall - (same ? o0 : tzOffsetMin(wall - o0 * 60000, state.tz)) * 60000);
+}
+function setToday() {
+  const p = tzParts(Date.now(), state.tz);
+  setDate(p.year, Math.round((Date.UTC(p.year, p.month - 1, p.day) - Date.UTC(p.year, 0, 1)) / 86400000));
+  return p;
+}
+function setDate(year, day) {
+  const d = new Date(Date.UTC(year, 0, 1 + day));
+  state.year = d.getUTCFullYear();
+  state.day = Math.round((d - Date.UTC(state.year, 0, 1)) / 86400000);
+  $("dayStrip").setAttribute("aria-valuetext", d.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }));
+  drawDayStrip();
+  const iso = d.toISOString().slice(0, 10);
+  $("dateInput").value = iso;
+  $("dateText").textContent = iso.split("-").reverse().join(".");
+  $("weekday").textContent = d.toLocaleDateString("fr-FR", { weekday: "short", timeZone: "UTC" });
+  computeDay();
+  requestRender();
+}
+
+// ---------- Fonds de carte ----------
+const geopf = (layer, fmt) => `https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${layer}&STYLE=normal&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&FORMAT=${fmt}`;
+const BASES = [
+  { group: "Monde", items: [
+    ["topo", "OpenTopoMap", "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", 17, "© OpenStreetMap, SRTM | OpenTopoMap (CC-BY-SA)"],
+    ["osm", "OpenStreetMap", "https://tile.openstreetmap.org/{z}/{x}/{y}.png", 19, "© OpenStreetMap"],
+    ["esri", "Satellite (Esri)", "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", 18, "Esri, Maxar, Earthstar"],
+  ]},
+  { group: "Cartes topo officielles", items: [
+    ["ign", "France · Plan IGN", geopf("GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2", "image/png"), 19, "© IGN Géoplateforme"],
+    ["ignphoto", "France · Photo aérienne IGN", geopf("ORTHOIMAGERY.ORTHOPHOTOS", "image/jpeg"), 19, "© IGN Géoplateforme"],
+    ["swiss", "Suisse · swisstopo", "https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.pixelkarte-farbe/default/current/3857/{z}/{x}/{y}.jpeg", 19, "© swisstopo"],
+    ["austria", "Autriche · basemap.at", "https://mapsneu.wien.gv.at/basemap/geolandbasemap/normal/google3857/{z}/{y}/{x}.png", 19, "© basemap.at"],
+    ["germany", "Allemagne / Europe · TopPlusOpen", "https://sgx.geodatenzentrum.de/wmts_topplus_open/tile/1.0.0/web/default/WEBMERCATOR/{z}/{y}/{x}.png", 18, "© BKG (TopPlusOpen)"],
+    ["spain", "Espagne · IGN MTN", "https://www.ign.es/wmts/mapa-raster?service=WMTS&request=GetTile&version=1.0.0&format=image/jpeg&layer=MTN&tilematrixset=GoogleMapsCompatible&style=default&tilematrix={z}&tilerow={y}&tilecol={x}", 19, "© IGN España"],
+    ["belgium", "Belgique · NGI", "https://cartoweb.wmts.ngi.be/1.0.0/topo/default/3857/{z}/{y}/{x}.png", 17, "© NGI-IGN"],
+    ["norway", "Norvège · Kartverket", "https://cache.kartverket.no/v1/wmts/1.0.0/topo/default/webmercator/{z}/{y}/{x}.png", 18, "© Kartverket"],
+    ["usa", "États-Unis · USGS Topo", "https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}", 16, "USGS The National Map"],
+    ["japan", "Japon · GSI", "https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png", 18, "© 国土地理院 (GSI)"],
+  ]},
+];
+// Chaque fond est agrandi au-delà de son dernier niveau réel (maxNativeZoom) plutôt que d'afficher du vide
+const MAX_ZOOM = 19;
+const baseDefs = {}, baseLayers = {};
+for (const g of BASES) for (const [id, label, url, maxZoom, attribution] of g.items) {
+  baseDefs[id] = { url, maxZoom, attribution };
+  baseLayers[label] = L.tileLayer(url, { maxZoom: MAX_ZOOM, maxNativeZoom: maxZoom, attribution });
+  baseLayers[label].baseId = id;
+}
+// swisstopo : en zoom proche, la carte nationale 1:10'000 prend le relais (Suisse seulement ;
+// ailleurs la carte habituelle reste visible dessous)
+const SWISS_LABEL = "Suisse · swisstopo", LK10_FROM_ZOOM = 17;
+baseLayers[SWISS_LABEL] = L.layerGroup([
+  baseLayers[SWISS_LABEL],
+  L.tileLayer("https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.landeskarte-farbe-10/default/current/3857/{z}/{x}/{y}.png",
+    { minZoom: LK10_FROM_ZOOM, maxZoom: MAX_ZOOM, maxNativeZoom: 19, attribution: "© swisstopo" }),
+]);
+baseLayers[SWISS_LABEL].baseId = "swiss";
+
+// Surcouches de sentiers, à cocher par-dessus n'importe quel fond (tuiles transparentes).
+// z : ordre d'empilement (SuisseMobile sous les chemins de randonnée suisses) ;
+// legend : [couleur, texte, tirets SVG éventuels], d'après les styles de chaque service
+const OVERLAYS = [
+  { id: "hikeOsm", label: "Sentiers de randonnée · OSM", z: 1, url: "https://tile.waymarkedtrails.org/hiking/{z}/{x}/{y}.png",
+    attribution: "Sentiers : © Waymarked Trails, OpenStreetMap (CC-BY-SA)",
+    legend: [["#b20303", "International"], ["#152eec", "National"], ["#ffa304", "Régional"], ["#7d31c6", "Local"],
+      ["#d30000", "Suisse : randonnée"], ["#d30000", "Suisse : montagne", "8 3"], ["#d30000", "Suisse : alpin", "2 2"]] },
+  { id: "hikeCh", label: "Suisse · chemins de randonnée", z: 3,
+    url: "https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swisstlm3d-wanderwege/default/current/3857/{z}/{x}/{y}.png",
+    attribution: "Chemins : © swisstopo",
+    legend: [["#f5c400", "Chemin de randonnée"], ["#e60000", "Chemin de montagne"], ["#1f3ff5", "Chemin alpin"]] },
+  { id: "suisseMobile", label: "Suisse · itinéraires SuisseMobile", z: 2,
+    url: "https://wmts.geo.admin.ch/1.0.0/ch.astra.wanderland/default/current/3857/{z}/{x}/{y}.png",
+    attribution: "Itinéraires : © SuisseMobile, OFROU",
+    legend: [["#2ea836", "Itinéraire La Suisse à pied"]] },
+  { id: "skiTour", label: "Suisse · ski de randonnée", z: 4, maxNative: 17,
+    url: "https://wmts.geo.admin.ch/1.0.0/ch.swisstopo-karto.skitouren/default/current/3857/{z}/{x}/{y}.png",
+    attribution: "Ski de randonnée : © swisstopo, CAS",
+    legend: [["#1f4fd6", "Itinéraire à ski"], ["#1f4fd6", "Attention accrue", "6 3"], ["#1f4fd6", "Seulement à pied", "1.5 2.5"]] },
+  { id: "snowshoe", label: "Suisse · raquettes", z: 5, maxNative: 17,
+    url: "https://wmts.geo.admin.ch/1.0.0/ch.swisstopo-karto.schneeschuhrouten/default/current/3857/{z}/{x}/{y}.png",
+    attribution: "Raquettes : © swisstopo, CAS",
+    legend: [["#12a184", "Itinéraire en raquettes"], ["#12a184", "Attention accrue", "6 3"]] },
+  // OpenSnowMap : seules ses pistes sont ouvertes aux autres sites (son fond de carte est réservé à son site)
+  { id: "pistes", label: "Pistes de ski · OpenSnowMap", z: 6,
+    url: "https://tiles.opensnowmap.org/pistes/{z}/{x}/{y}.png",
+    attribution: "Pistes : © OpenSnowMap, OpenStreetMap (CC-BY-SA)",
+    legend: [["#2e2ee0", "Piste facile"], ["#e93939", "Piste moyenne"], ["#000000", "Piste difficile"], ["#333333", "Remontée mécanique", "1 3"]] },
+];
+const overlayLayers = {};
+for (const o of OVERLAYS) {
+  overlayLayers[o.label] = L.tileLayer(o.url, { pane: "trails", zIndex: o.z, maxZoom: MAX_ZOOM, maxNativeZoom: o.maxNative || 18, attribution: o.attribution });
+  overlayLayers[o.label].overlay = o;
+}
+
+// ---------- Carte ----------
+const map = L.map("map", { zoomControl: false, maxZoom: MAX_ZOOM }).setView([state.place.lat, state.place.lon], 12);
+// Signature au début, séparée des sources par un point
+map.attributionControl.setPrefix('App by Greg and his friend Claude. <a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
+map.attributionControl.addAttribution("Relief : Terrain Tiles (AWS / Mapzen)");
+// Sentiers au-dessus des ombres (overlayPane = 400), sous les marqueurs
+map.createPane("trails").style.zIndex = 450;
+map.getPane("trails").style.pointerEvents = "none";
+const layersControl = L.control.layers(baseLayers, overlayLayers, { position: "topright", autoZIndex: false }).addTo(map);  // ordre fixé par z
+{
+  // Bouton ✕ en haut à droite de la liste des fonds
+  const close = L.DomUtil.create("button", "layers-close");
+  close.type = "button"; close.textContent = "✕"; close.title = "Fermer"; close.setAttribute("aria-label", "Fermer la liste des fonds");
+  L.DomEvent.on(close, "click", e => { L.DomEvent.stop(e); layersControl.collapse(); });
+  layersControl.getContainer().append(close);  // hors de la liste, pour rester visible quand elle défile
+  // La liste s'ouvre au clic sur le bouton, pas au simple survol de la souris
+  L.DomEvent.off(layersControl.getContainer(), { mouseenter: layersControl._expandSafely, mouseleave: layersControl.collapse }, layersControl);
+}
+let baseLayer = null;
+function setBase(id) {
+  const layer = Object.values(baseLayers).find(l => l.baseId === id) || baseLayers.OpenTopoMap;
+  if (baseLayer && baseLayer !== layer) baseLayer.remove();
+  baseLayer = layer.addTo(map);
+  state.base = layer.baseId;
+  save();
+}
+map.on("baselayerchange", e => { baseLayer = e.layer; state.base = e.layer.baseId; save(); layersControl.collapse(); });
+setBase(state.base);
+for (const l of Object.values(overlayLayers)) if (state.overlays.includes(l.overlay.id)) l.addTo(map);
+// Réglages ⚙ : opacité et légende des itinéraires cochés (bloc masqué s'il n'y en a aucun)
+function renderTrailSettings() {
+  const on = OVERLAYS.filter(o => state.overlays.includes(o.id));
+  $("trailSettings").hidden = !on.length;
+  $("trailLegend").innerHTML = on.map(o => `<div class="lg-title">${o.label}</div>` + o.legend.map(([c, t, dash]) =>
+    `<div class="lg-item"><svg viewBox="0 0 22 6"><line x1="1" y1="3" x2="21" y2="3" stroke="${c}"${dash ? ` stroke-dasharray="${dash}"` : ""}/></svg>${t}</div>`
+  ).join("")).join("");
+}
+map.getPane("trails").style.opacity = state.trailOpacity;
+$("trailOpacity").value = state.trailOpacity;
+$("trailOpacity").addEventListener("input", e => {
+  state.trailOpacity = +e.target.value;
+  map.getPane("trails").style.opacity = state.trailOpacity;
+  save();
+});
+map.on("overlayadd overlayremove", () => {
+  state.overlays = Object.values(overlayLayers).filter(l => map.hasLayer(l)).map(l => l.overlay.id);
+  save();
+  renderTrailSettings();
+});
+renderTrailSettings();
+
+// Boutons de carte (même style que le zoom)
+const ICON_GEAR = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>';
+const ICON_LOCATE = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/></svg>';
+function mapButton(position, title, icon, onClick) {
+  const C = L.Control.extend({
+    onAdd() {
+      const box = L.DomUtil.create("div", "leaflet-bar leaflet-control");
+      const a = L.DomUtil.create("a", "map-btn", box);
+      a.href = "#"; a.title = title; a.setAttribute("role", "button"); a.setAttribute("aria-label", title); a.innerHTML = icon;
+      L.DomEvent.disableClickPropagation(box);
+      L.DomEvent.on(a, "click", e => { L.DomEvent.preventDefault(e); onClick(a); });
+      return box;
+    },
+  });
+  return new C({ position }).addTo(map);
+}
+// ⚙ : réglages d'affichage des ombres
+mapButton("topright", "Réglages d'affichage", ICON_GEAR, () => { $("settings").hidden = !$("settings").hidden; });
+// Le coin haut-droit (fonds, réglages) sort de la carte : Leaflet y bloque les gestes tactiles
+// (touch-action: none), ce qui empêchait de faire défiler la liste des fonds au doigt
+{
+  const corner = map._controlCorners.topright;
+  corner.classList.add("map-corner");
+  document.body.append(corner);
+}
+map.on("click", () => { $("settings").hidden = true; });
+// Centrer la carte sur ma position (point bleu), sans changer le lieu suivi
+let meDot = null;
+mapButton("topleft", "Centrer sur ma position", ICON_LOCATE, a => {
+  if (!navigator.geolocation) { setStatus("Géolocalisation indisponible"); return; }
+  a.classList.add("on");
+  navigator.geolocation.getCurrentPosition(pos => {
+    const ll = [pos.coords.latitude, pos.coords.longitude];
+    if (meDot) meDot.setLatLng(ll);
+    else meDot = L.circleMarker(ll, { radius: 7, color: "#fff", weight: 2, fillColor: "#1a73e8", fillOpacity: 1, interactive: false }).addTo(map);
+    map.setView(ll, Math.max(map.getZoom(), 14));
+  }, err => { a.classList.remove("on"); setStatus(err.code === 1 ? "Position refusée" : "Position introuvable"); },
+  { enableHighAccuracy: true, timeout: 10000 });
+});
+const nightEl = document.createElement("div");
+nightEl.id = "night";
+const glowEl = document.createElement("div");
+glowEl.id = "glow";
+map.getContainer().append(nightEl, glowEl);
+// Icône du soleil à droite de l'heure : disque de rayon 10 et 8 rayons, coupés sous la ligne d'horizon
+// (rectangle de découpe) ; flèche dessinée vers le haut, tournée dans le sens des rayons (azimut + 180°)
+const sunEl = $("sun");
+sunEl.innerHTML = `<svg viewBox="-20 -20 40 40"><clipPath id="sunClip"><rect x="-25" y="-25" width="50" height="50"/></clipPath>
+  <g clip-path="url(#sunClip)"><g class="beams">${[0, 45, 90, 135, 180, 225, 270, 315].map(d =>
+  `<line x1="0" y1="-13.5" x2="0" y2="-18" transform="rotate(${d})"/>`).join("")}</g>
+  <circle class="core" r="10"/><g class="arrow"><path d="M0 6V-6M-3.6 -2.2L0 -6.6L3.6 -2.2"/></g></g>
+  <line class="hz" x1="-19" x2="19" y1="0" y2="0"/></svg>`;
+const sunArrow = sunEl.querySelector(".arrow"), sunClip = sunEl.querySelector("#sunClip rect"), sunHz = sunEl.querySelector(".hz");
+const mixRgb = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t)).join(",");
+// Soleil : jaune en journée, orange près de l'horizon, coupé par l'horizon au lever et au coucher.
+// Halo orange sur la carte, posé sur le bord de l'écran dans la direction de l'azimut (nord en haut).
+// Durées réelles (hauteur apparente, réfraction comprise) : le disque, de 0,53° de diamètre, émerge entre
+// −0,27° et +0,27° de hauteur du centre ; le halo couvre l'heure dorée, de −4° à +6°, au plus fort à 0°.
+function updateGlow(sun) {
+  const a = sun.alt / rad;
+  const k = a <= -4 || a >= 6 ? 0 : a < 0 ? (a + 4) / 4 : 1 - a / 6;
+  const shown = Math.min(1, Math.max(0, (a + 0.267) / 0.533));   // part visible du disque
+  glowEl.style.opacity = k.toFixed(3);
+  sunEl.style.visibility = shown > 0 ? "" : "hidden";
+  if (k > 0) {
+    // Zone visible de la carte : sans le panneau du bas quand il occupe toute la largeur
+    const w = glowEl.clientWidth, panel = $("panel");
+    const h = glowEl.clientHeight - (panel.offsetWidth >= w - 1 ? panel.offsetHeight : 0);
+    const dx = Math.sin(sun.az), dy = -Math.cos(sun.az);
+    const t = Math.min(dx ? w / 2 / Math.abs(dx) : Infinity, dy ? h / 2 / Math.abs(dy) : Infinity);
+    const x = Math.round(w / 2 + dx * t), y = Math.round(h / 2 + dy * t);
+    const r = Math.round(Math.max(w, h) * 0.85);
+    glowEl.style.background = `radial-gradient(circle at ${x}px ${y}px, rgba(255,150,40,.9) 0, rgba(255,125,30,.65) ${Math.round(r * 0.2)}px, rgba(255,105,20,.35) ${Math.round(r * 0.5)}px, rgba(255,90,20,0) ${r}px)`;
+  }
+  if (shown <= 0) return;
+  const warm = Math.min(1, Math.max(0, (a - 2) / 8));   // 0 = orange (≤ 2°), 1 = jaune (≥ 10°)
+  sunEl.style.setProperty("--core", `rgb(${mixRgb([255, 128, 30], [255, 220, 60], warm)})`);
+  sunEl.style.setProperty("--rim", `rgb(${mixRgb([240, 90, 20], [250, 185, 20], warm)})`);
+  sunArrow.setAttribute("transform", `rotate(${Math.round(sun.az / rad + 180)})`);
+  // Horizon : ligne à la hauteur du disque correspondant à la part visible (le disque va de −10 à +10)
+  const line = shown < 1 ? 10 - 20 * (1 - shown) : 25;
+  sunClip.setAttribute("height", line + 25);
+  sunHz.setAttribute("y1", line); sunHz.setAttribute("y2", line);
+  sunHz.style.display = shown < 1 ? "" : "none";
+}
+
+// Calque Leaflet qui positionne un <canvas> comme une image géoréférencée
+const CanvasOverlay = L.ImageOverlay.extend({
+  _initImage() {
+    const c = this._image = this.options.canvas;
+    L.DomUtil.addClass(c, "leaflet-image-layer");
+    L.DomUtil.addClass(c, "relief");
+    if (this._zoomAnimated) L.DomUtil.addClass(c, "leaflet-zoom-animated");
+  },
+});
+
+// ---------- WebGL : calcul des ombres ----------
+const glc = document.createElement("canvas");
+glc.width = glc.height = 1;
+const gl = glc.getContext("webgl", { premultipliedAlpha: true, alpha: true, antialias: false });
+const overlay = new CanvasOverlay("", [[0, 0], [0, 0]], { canvas: glc, interactive: false }).addTo(map);
+
+const VS = `attribute vec2 a_pos; varying vec2 v_uv;
+void main(){ v_uv = vec2((a_pos.x+1.0)*0.5, (1.0-a_pos.y)*0.5); gl_Position = vec4(a_pos,0.0,1.0); }`;
+const FS = `precision highp float;
+uniform sampler2D u_dem; uniform vec2 u_size; uniform vec2 u_dir; uniform vec3 u_sun;
+uniform float u_tanAlt, u_px, u_maxE, u_night, u_mode, u_opacity; uniform vec3 u_color;
+uniform vec2 u_uv0, u_uv1;  // partie visible de la grille couverte par le canvas
+varying vec2 v_uv;
+float elev(vec2 uv){ vec4 c = texture2D(u_dem, uv) * 255.0; return c.r*256.0 + c.g + c.b/256.0 - 32768.0; }
+void main(){
+  if (u_night > 0.5) { gl_FragColor = vec4(u_color, 1.0) * u_opacity; return; }
+  vec2 tx = 1.0 / u_size;
+  vec2 uv = mix(u_uv0, u_uv1, v_uv);
+  float h0 = elev(uv);
+  float hl = elev(uv - vec2(tx.x, 0.0)), hr = elev(uv + vec2(tx.x, 0.0));
+  float hu = elev(uv - vec2(0.0, tx.y)), hd = elev(uv + vec2(0.0, tx.y));
+  vec3 n = normalize(vec3((hl - hr) / (2.0*u_px), (hd - hu) / (2.0*u_px), 1.0));
+  float lambert = dot(n, u_sun);
+  float shadow = lambert <= 0.0 ? 1.0 : 0.0;
+  if (shadow < 0.5) {
+    float t = 0.0, stp = 1.0;
+    for (int i = 0; i < 400; i++) {
+      t += stp;
+      vec2 p = uv + u_dir * t * tx;
+      if (p.x < 0.0 || p.y < 0.0 || p.x > 1.0 || p.y > 1.0) break;
+      float ray = h0 + t * u_px * u_tanAlt;
+      if (ray > u_maxE) break;
+      if (elev(p) > ray + 1.0) { shadow = 1.0; break; }
+      stp = 1.0 + t * 0.02;
+    }
+  }
+  float a = shadow;
+  if (u_mode > 0.5 && shadow < 0.5) a = 0.75 * (1.0 - clamp(lambert * 1.4, 0.0, 1.0));
+  a *= u_opacity;
+  gl_FragColor = vec4(u_color * a, a);
+}`;
+
+let prog, tex, uni = {};
+function initGL() {
+  const sh = (type, src) => {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  };
+  prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS));
+  gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+  gl.linkProgram(prog);
+  gl.useProgram(prog);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, "a_pos");
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  for (const u of ["u_dem", "u_size", "u_dir", "u_sun", "u_tanAlt", "u_px", "u_maxE", "u_night", "u_mode", "u_opacity", "u_color", "u_uv0", "u_uv1"])
+    uni[u] = gl.getUniformLocation(prog, u);
+  tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]])
+    gl.texParameteri(gl.TEXTURE_2D, k, v);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+}
+const MAX_TEX = gl ? Math.min(3072, gl.getParameter(gl.MAX_TEXTURE_SIZE)) : 0;
+
+// ---------- Grille d'élévation (tuiles Terrarium) ----------
+const demCanvas = document.createElement("canvas");
+const dctx = demCanvas.getContext("2d", { willReadFrequently: true });
+let grid = null, loadToken = 0;
+const tileCache = new Map();
+
+function loadTile(z, x, y) {
+  const n = 1 << z, xx = ((x % n) + n) % n, key = `${z}/${xx}/${y}`;
+  if (tileCache.has(key)) return tileCache.get(key);
+  // Une tuile qui ne répond pas en 15 s compte comme manquante (sinon le chargement attendrait
+  // indéfiniment) ; une tuile en échec n'est pas gardée en cache, elle sera redemandée.
+  const p = new Promise(res => {
+    const img = new Image();
+    const done = v => { clearTimeout(timer); if (!v) tileCache.delete(key); res(v); };
+    const timer = setTimeout(() => { img.src = ""; done(null); }, 15000);
+    img.crossOrigin = "anonymous";
+    img.onload = () => done(img);
+    img.onerror = () => done(null);
+    img.src = `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${key}.png`;
+  });
+  tileCache.set(key, p);
+  if (tileCache.size > 500) tileCache.delete(tileCache.keys().next().value);
+  return p;
+}
+
+function neededRange() {
+  const b = map.getBounds(), c = map.getCenter();
+  for (let z = Math.min(13, Math.max(5, Math.round(map.getZoom()))); ; z--) {
+    const n = 1 << z;
+    const m = Math.min(4, Math.max(1, Math.ceil(REACH / (EARTH * Math.cos(c.lat * rad) / n))));
+    const nw = map.project(b.getNorthWest(), z), se = map.project(b.getSouthEast(), z);
+    const ix0 = Math.floor(nw.x / 256), ix1 = Math.floor(se.x / 256);
+    const iy0 = Math.max(0, Math.floor(nw.y / 256)), iy1 = Math.min(n - 1, Math.floor(se.y / 256));
+    const x0 = ix0 - m, y0 = Math.max(0, iy0 - m);
+    const nx = ix1 + m - x0 + 1, ny = Math.min(n - 1, iy1 + m) - y0 + 1;
+    if ((nx * 256 <= MAX_TEX && ny * 256 <= MAX_TEX) || z <= 3) return { z, x0, y0, nx, ny, ix0, ix1, iy0, iy1 };
+  }
+}
+
+async function loadGrid() {
+  if (!gl) return;
+  const r = neededRange();
+  if (grid && grid.z === r.z && r.ix0 > grid.x0 && r.ix1 < grid.x0 + grid.nx - 1 &&
+      r.iy0 >= grid.y0 && r.iy1 <= grid.y0 + grid.ny - 1) return;  // la vue est déjà couverte
+  const tok = ++loadToken;
+  setStatus("Chargement du relief…");
+  try { await buildGrid(r, tok); }
+  catch (e) { console.error(e); if (tok === loadToken) setStatus("Relief indisponible"); }
+  finally { if (tok === loadToken && $("status").textContent === "Chargement du relief…") setStatus(""); }
+}
+async function buildGrid(r, tok) {
+  const jobs = [];
+  for (let j = 0; j < r.ny; j++) for (let i = 0; i < r.nx; i++)
+    jobs.push(loadTile(r.z, r.x0 + i, r.y0 + j).then(img => ({ i, j, img })));
+  const tiles = await Promise.all(jobs);
+  if (tok !== loadToken) return;
+  const W = r.nx * 256, H = r.ny * 256;
+  demCanvas.width = W; demCanvas.height = H;
+  dctx.fillStyle = "rgb(128,0,0)";  // 0 m
+  dctx.fillRect(0, 0, W, H);
+  for (const t of tiles) if (t.img) dctx.drawImage(t.img, t.i * 256, t.j * 256);
+  let data;
+  try { data = dctx.getImageData(0, 0, W, H).data; }
+  catch (e) { setStatus("Relief bloqué par le navigateur (CORS)"); return; }
+  const E = new Float32Array(W * H);
+  let maxE = -1e9;
+  for (let k = 0, p = 0; k < E.length; k++, p += 4) {
+    const h = data[p] * 256 + data[p + 1] + data[p + 2] / 256 - 32768;
+    E[k] = h; if (h > maxE) maxE = h;
+  }
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, demCanvas);
+  const nwLL = map.unproject([r.x0 * 256, r.y0 * 256], r.z);
+  const seLL = map.unproject([(r.x0 + r.nx) * 256, (r.y0 + r.ny) * 256], r.z);
+  const center = L.latLng((nwLL.lat + seLL.lat) / 2, (nwLL.lng + seLL.lng) / 2);
+  grid = { ...r, W, H, E, maxE, center, px: EARTH * Math.cos(center.lat * rad) / (256 * (1 << r.z)) };
+  const missing = tiles.filter(t => !t.img).length;
+  setStatus(missing ? `${missing} tuile(s) de relief manquante(s)` : "");
+  computeDay();
+  requestRender();
+}
+
+// ---------- Test d'ombre côté CPU (pour le lieu suivi) ----------
+function shadedAt(ix, iy, sun) {
+  if (sun.alt <= 0) return true;
+  const { E, W, H, px, maxE } = grid, at = (x, y) => E[y * W + x];
+  const h0 = at(ix, iy);
+  const hl = at(Math.max(ix - 1, 0), iy), hr = at(Math.min(ix + 1, W - 1), iy);
+  const hu = at(ix, Math.max(iy - 1, 0)), hd = at(ix, Math.min(iy + 1, H - 1));
+  const nx = (hl - hr) / (2 * px), ny = (hd - hu) / (2 * px), nl = Math.hypot(nx, ny, 1);
+  const ca = Math.cos(sun.alt);
+  const lambert = (nx * ca * Math.sin(sun.az) + ny * ca * Math.cos(sun.az) + Math.sin(sun.alt)) / nl;
+  if (lambert <= 0) return true;
+  const dx = Math.sin(sun.az), dy = -Math.cos(sun.az), tanA = Math.tan(sun.alt);
+  let t = 0, stp = 1;
+  for (let i = 0; i < 400; i++) {
+    t += stp;
+    const x = Math.round(ix + dx * t), y = Math.round(iy + dy * t);
+    if (x < 0 || y < 0 || x >= W || y >= H) break;
+    const ray = h0 + t * px * tanA;
+    if (ray > maxE) break;
+    if (at(x, y) > ray + 1) return true;
+    stp = 1 + t * 0.02;
+  }
+  return false;
+}
+
+function pointPixel(lat, lon) {
+  if (!grid) return null;
+  const p = map.project([lat, lon], grid.z);
+  const ix = Math.floor(p.x - grid.x0 * 256), iy = Math.floor(p.y - grid.y0 * 256);
+  return (ix >= 0 && iy >= 0 && ix < grid.W && iy < grid.H) ? { ix, iy } : null;
+}
+
+// Séries de la journée au lieu suivi : hauteur du soleil, soleil/ombre (pas de 5 min), heures clés
+function computeDay() {
+  const { lat, lon } = state.place;
+  computeYearNight();
+  syncTimeInput();
+  const alts = new Float32Array(288);
+  const pix = pointPixel(lat, lon);
+  const lit = pix ? new Uint8Array(288) : null;
+  for (let s = 0; s < 288; s++) {
+    const sun = sunPosition(dateAt(s * 5), lat, lon);
+    alts[s] = sun.alt;
+    if (lit) lit[s] = shadedAt(pix.ix, pix.iy, sun) ? 0 : 1;
+  }
+  state.sunSeries = alts;
+  state.pointSeries = lit;
+  state.pointElev = pix ? grid.E[pix.iy * grid.W + pix.ix] : null;
+}
+
+// ---------- Rendu ----------
+let rafPending = false;
+function requestRender() { if (!rafPending) { rafPending = true; requestAnimationFrame(render); } }
+
+// Le canvas des ombres ne couvre que la vue (plus une marge) : un calque grand comme toute la grille
+// dépasserait, en zoom proche, la taille qu'un téléphone sait afficher (page blanche).
+let overlayUv = [0, 0, 1, 1];
+function placeOverlay() {
+  const b = map.getBounds().pad(0.25), z = grid.z, o = [grid.x0 * 256, grid.y0 * 256];
+  const nw = map.project(b.getNorthWest(), z), se = map.project(b.getSouthEast(), z);
+  const gx0 = Math.max(0, Math.floor(nw.x - o[0])), gy0 = Math.max(0, Math.floor(nw.y - o[1]));
+  const gx1 = Math.min(grid.W, Math.ceil(se.x - o[0])), gy1 = Math.min(grid.H, Math.ceil(se.y - o[1]));
+  if (gx1 <= gx0 || gy1 <= gy0) return false;
+  // résolution : celle de l'écran, sans dépasser 2 pixels par point de relief (le navigateur lisse le reste)
+  const scale = Math.min(2 ** (map.getZoom() - z), 2);
+  const cw = Math.max(1, Math.min(2048, Math.round((gx1 - gx0) * scale)));
+  const ch = Math.max(1, Math.min(2048, Math.round((gy1 - gy0) * scale)));
+  if (glc.width !== cw || glc.height !== ch) { glc.width = cw; glc.height = ch; }
+  overlayUv = [gx0 / grid.W, gy0 / grid.H, gx1 / grid.W, gy1 / grid.H];
+  overlay.setBounds(L.latLngBounds(map.unproject([o[0] + gx0, o[1] + gy0], z), map.unproject([o[0] + gx1, o[1] + gy1], z)));
+  return true;
+}
+
+function render() {
+  rafPending = false;
+  const d = dateAt(state.minute);
+  const c = grid ? grid.center : map.getCenter();
+  const sun = sunPosition(d, c.lat, c.lng);
+  $("timeLabel").textContent = fmtMin(state.minute);
+  $("timeLabel").title = `Heure locale (${state.tz})`;
+  // nuit : basée sur le soleil au centre de la vue
+  nightEl.style.opacity = (nightLevel(sun.alt / rad) * NIGHT_MAX).toFixed(3);
+  updateGlow(sun);
+  if (grid && gl && placeOverlay()) {
+    gl.viewport(0, 0, glc.width, glc.height);
+    gl.uniform2f(uni.u_uv0, overlayUv[0], overlayUv[1]);
+    gl.uniform2f(uni.u_uv1, overlayUv[2], overlayUv[3]);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    const ca = Math.cos(sun.alt);
+    gl.uniform1i(uni.u_dem, 0);
+    gl.uniform2f(uni.u_size, grid.W, grid.H);
+    gl.uniform2f(uni.u_dir, Math.sin(sun.az), -Math.cos(sun.az));
+    gl.uniform3f(uni.u_sun, ca * Math.sin(sun.az), ca * Math.cos(sun.az), Math.sin(sun.alt));
+    gl.uniform1f(uni.u_tanAlt, Math.tan(Math.max(sun.alt, 0.0001)));
+    gl.uniform1f(uni.u_px, grid.px);
+    gl.uniform1f(uni.u_maxE, grid.maxE);
+    gl.uniform1f(uni.u_night, sun.alt <= 0 ? 1 : 0);
+    gl.uniform1f(uni.u_mode, state.mode);
+    gl.uniform1f(uni.u_opacity, state.opacity);
+    gl.uniform3f(uni.u_color, 22 / 255, 26 / 255, 64 / 255);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+  drawStrip();
+  renderPlace();
+}
+
+const hexRgb = h => { const n = parseInt(h.replace("#", ""), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+const mix = (a, b, k) => `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * k)).join(",")})`;
+
+// Échelle de la barre horaire : les créneaux de 5 min où le soleil reste couché même le jour le plus
+// long de l'année au lieu suivi (heure locale) sont compressés pour laisser la place aux heures de jour.
+const NIGHT_WEIGHT = 0.12;
+const slotW = new Float32Array(288).fill(1), slotC = new Float32Array(289);
+let yearNightKey = "";
+function computeYearNight() {
+  const { lat, lon } = state.place, key = `${lat},${lon},${state.tz},${state.year}`;
+  if (key === yearNightKey) return;
+  yearNightKey = key;
+  const maxAlt = new Float32Array(288).fill(-90);
+  const days = [171, 354];
+  for (let d = 0; d < 366; d += 7) days.push(d);
+  for (const d of days) {
+    const base = Date.UTC(state.year, 0, 1 + d), off = tzOffsetMin(base + 43200000, state.tz);
+    for (let s = 0; s < 288; s++) {
+      const a = sunPosition(new Date(base + (s * 5 - off) * 60000), lat, lon).alt / rad;
+      if (a > maxAlt[s]) maxAlt[s] = a;
+    }
+  }
+  for (let s = 0; s < 288; s++) { slotW[s] = maxAlt[s] <= 0 ? NIGHT_WEIGHT : 1; slotC[s + 1] = slotC[s] + slotW[s]; }
+}
+const minToFrac = m => {
+  const s = Math.min(287, Math.floor(m / 5));
+  return (slotC[s] + slotW[s] * (m - s * 5) / 5) / slotC[288];
+};
+function fracToMin(f) {
+  const t = Math.min(Math.max(f, 0), 1) * slotC[288];
+  let s = 0;
+  while (s < 287 && slotC[s + 1] <= t) s++;
+  return Math.min(1435, Math.round((s * 5 + (t - slotC[s]) / slotW[s] * 5) / 5) * 5);
+}
+const TIME_STEPS = 1000;
+function syncTimeInput() { timeInput.value = Math.round(minToFrac(state.minute) * TIME_STEPS); }
+
+// Graduations horaires : on garde en priorité 0h, 24h, 12h, 6h, 18h… tant qu'elles ne se chevauchent pas
+const TICK_ORDER = [0, 24, 12, 6, 18, 3, 9, 15, 21, 2, 4, 8, 10, 14, 16, 20, 22, 1, 5, 7, 11, 13, 17, 19, 23];
+function drawTicks(w) {
+  const box = $("ticks"), kept = [];
+  for (const hr of TICK_ORDER) {
+    const x = minToFrac(Math.min(hr * 60, 1440)) * w;
+    if (kept.every(k => Math.abs(k.x - x) >= 30)) kept.push({ hr, x });
+  }
+  box.replaceChildren(...kept.sort((a, b) => a.x - b.x).map(({ hr, x }) => {
+    const s = document.createElement("span");
+    s.textContent = `${hr}h`;
+    s.style.left = `${x}px`;
+    s.style.transform = hr === 0 ? "none" : hr === 24 ? "translateX(-100%)" : "translateX(-50%)";
+    return s;
+  }));
+}
+
+const stripCanvas = $("strip"), sctx = stripCanvas.getContext("2d");
+function drawStrip() {
+  const dpr = window.devicePixelRatio || 1, w = stripCanvas.clientWidth, h = stripCanvas.clientHeight;
+  if (!w || !state.sunSeries) return;
+  if (stripCanvas.width !== Math.round(w * dpr)) { stripCanvas.width = Math.round(w * dpr); stripCanvas.height = Math.round(h * dpr); }
+  sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const cs = getComputedStyle(document.documentElement), tok = n => cs.getPropertyValue(n).trim();
+  const sky = hexRgb(tok("--sky")), night = hexRgb(tok("--night"));
+  const series = state.sunSeries, lit = state.pointSeries;
+  const k = w / slotC[288], xs = s => slotC[s] * k, ws = s => slotW[s] * k + 0.6;
+  const barTop = lit ? h * 0.58 : h;
+  sctx.clearRect(0, 0, w, h);
+  for (let s = 0; s < 288; s++) {
+    sctx.fillStyle = mix(sky, night, nightLevel(series[s] / rad));
+    sctx.fillRect(xs(s), 0, ws(s), barTop);
+  }
+  // courbe de hauteur du soleil (0 à 70°)
+  sctx.beginPath();
+  for (let s = 0; s < 288; s++) {
+    const x = xs(s) + slotW[s] * k / 2, y = barTop - Math.max(0, series[s] / rad) / 70 * (barTop - 4) - 1;
+    s ? sctx.lineTo(x, y) : sctx.moveTo(x, y);
+  }
+  sctx.strokeStyle = tok("--sun"); sctx.lineWidth = 1.6; sctx.stroke();
+  if (lit) {
+    for (let s = 0; s < 288; s++) {
+      sctx.fillStyle = series[s] <= 0 ? mix(sky, night, nightLevel(series[s] / rad)) : lit[s] ? tok("--sun") : tok("--shade");
+      sctx.fillRect(xs(s), barTop + 2, ws(s), h - barTop - 2);
+    }
+  }
+  const x = minToFrac(state.minute) * w;
+  sctx.fillStyle = tok("--fg");
+  sctx.fillRect(x - 1, 0, 2, h);
+  drawTicks(w);
+}
+
+function renderPlace() {
+  const el = $("placeInfo"), p = state.place, lit = state.pointSeries;
+  const fav = isFavorite(p);
+  $("btnStar").textContent = fav ? "★" : "☆";
+  $("btnStar").classList.toggle("on", fav);
+  $("btnStar").title = fav ? "Retirer ce lieu des favoris" : "Ajouter ce lieu aux favoris";
+  let body;
+  if (!lit) body = "hors de la zone de relief chargée";
+  else {
+    const s = Math.floor(state.minute / 5);
+    let n = 0, first = -1, last = -1;
+    lit.forEach((v, i) => { if (v) { n++; if (first < 0) first = i; last = i; } });
+    const now = state.sunSeries[s] <= 0 ? '<span class="pill night">nuit</span>'
+      : lit[s] ? '<span class="pill sun">soleil</span>' : '<span class="pill shade">ombre</span>';
+    body = `<b>${Math.round(state.pointElev)} m</b> ${now} ` +
+      (n ? `<b>${fmtDur(n * 5)}</b> de soleil, <b>${fmtMin(first * 5)}</b>–<b>${fmtMin(last * 5 + 5)}</b>` : "pas de soleil direct");
+  }
+  el.innerHTML = `<strong></strong> ${body}`;
+  el.querySelector("strong").textContent = p.name;
+  el.title = [p.region, p.tz].filter(Boolean).join(" · ");
+}
+
+// ---------- Lieux et favoris ----------
+const sameLoc = (a, b) => a && b && Math.abs(a.lat - b.lat) < 1e-3 && Math.abs(a.lon - b.lon) < 1e-3;
+const isFavorite = p => state.favs.some(f => sameLoc(f, p));
+let marker = null;
+
+function setPlace(p, fly = true) {
+  state.place = p;
+  if (p.tz && p.tz !== state.tz) { state.tz = p.tz; dayCache = null; }
+  if (marker) marker.setLatLng([p.lat, p.lon]);
+  else marker = L.circleMarker([p.lat, p.lon], { radius: 7, color: "#fff", weight: 2, fillColor: "#e39b26", fillOpacity: 1, interactive: false }).addTo(map);
+  if (fly) map.setView([p.lat, p.lon], Math.max(map.getZoom(), 13));
+  save();
+  renderFavs();
+  computeDay();
+  requestRender();
+}
+
+// Nom (Nominatim) et fuseau horaire (Open-Meteo) d'un point quelconque
+async function resolvePoint(lat, lon) {
+  const [rev, meta] = await Promise.all([
+    fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=14&accept-language=fr`).then(r => r.ok ? r.json() : null).catch(() => null),
+    fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&timezone=auto&forecast_days=1`).then(r => r.ok ? r.json() : null).catch(() => null),
+  ]);
+  const a = rev?.address || {};
+  return {
+    name: a.peak || a.city || a.town || a.village || a.hamlet || a.municipality || a.suburb || a.county || rev?.name || `${lat.toFixed(3)}, ${lon.toFixed(3)}`,
+    region: [a.state, a.country].filter(Boolean).join(", "),
+    lat: +lat.toFixed(4), lon: +lon.toFixed(4),
+    tz: meta?.timezone || state.tz,
+  };
+}
+async function pickPoint(lat, lon, fly) {
+  setPlace({ name: `${lat.toFixed(3)}, ${lon.toFixed(3)}`, region: "", lat: +lat.toFixed(4), lon: +lon.toFixed(4), tz: state.tz }, fly);
+  const p = await resolvePoint(lat, lon);
+  if (sameLoc(p, state.place)) setPlace(p, false);
+}
+map.on("click", e => pickPoint(e.latlng.lat, e.latlng.lng, false));
+
+$("btnGps").onclick = () => {
+  if (!navigator.geolocation) { setStatus("Géolocalisation indisponible"); return; }
+  setStatus("Localisation…");
+  navigator.geolocation.getCurrentPosition(
+    pos => { setStatus(""); pickPoint(pos.coords.latitude, pos.coords.longitude, true); },
+    err => setStatus(err.code === 1 ? "Position refusée" : "Position introuvable"),
+    { enableHighAccuracy: true, timeout: 10000 });
+};
+
+function setFavs(list) { state.favs = list; save(); renderFavs(); renderPlace(); }
+$("btnStar").onclick = () => {
+  const p = state.place;
+  setFavs(isFavorite(p) ? state.favs.filter(f => !sameLoc(f, p)) : [...state.favs, { ...p }]);
+};
+
+// Favoris : appui = y aller, ✕ = supprimer, appui long = renommer, glisser = réordonner
+function renderFavs() {
+  const box = $("favs");
+  box.innerHTML = "";
+  state.favs.forEach((f, i) => {
+    const chip = document.createElement("span");
+    chip.className = "chip" + (sameLoc(f, state.place) ? " active" : "");
+    chip.dataset.i = i;
+    const main = document.createElement("button");
+    main.className = "fav-main";
+    main.textContent = `★ ${f.name}`;
+    main.title = "Appui : y aller · Appui long : renommer · Glisser : réordonner";
+    const del = document.createElement("button");
+    del.className = "fav-del";
+    del.textContent = "✕";
+    del.title = `Retirer ${f.name} des favoris`;
+    del.setAttribute("aria-label", del.title);
+    del.onclick = () => setFavs(state.favs.filter(x => x !== f));
+    chip.append(main, del);
+    chipGestures(chip, main, f);
+    box.append(chip);
+  });
+  renderFavMarkers();
+}
+// Favoris sur la carte, avec leur nom ; un appui sur le point y va
+const favLayer = L.layerGroup().addTo(map);
+function renderFavMarkers() {
+  favLayer.clearLayers();
+  state.favs.forEach(f => {
+    const go = e => { L.DomEvent.stop(e); setPlace({ ...f }, true); };
+    L.circleMarker([f.lat, f.lon], { radius: 7, color: "#fff", weight: 2, fillColor: "#1d2130", fillOpacity: 1, interactive: false })
+      .bindTooltip(f.name, { permanent: true, direction: "auto", offset: [2, 0], className: "fav-label", interactive: true })
+      .on("tooltipopen", e => e.tooltip.getElement().addEventListener("click", go))
+      .addTo(favLayer);
+    // Zone d'appui invisible et large autour du point, pour viser sans précision
+    L.circleMarker([f.lat, f.lon], { radius: 22, stroke: false, fillColor: "#000", fillOpacity: 0 }).on("click", go).addTo(favLayer);
+  });
+}
+function renameFav(chip, fav) {
+  const input = document.createElement("input");
+  input.value = fav.name;
+  input.setAttribute("aria-label", "Nouveau nom");
+  chip.replaceChildren(input);
+  input.focus(); input.select();
+  let done = false;
+  const finish = ok => {
+    if (done) return; done = true;
+    const name = input.value.trim();
+    if (ok && name) {
+      const next = { ...fav, name };
+      if (sameLoc(fav, state.place)) state.place = { ...state.place, name };
+      setFavs(state.favs.map(f => (f === fav ? next : f)));
+    } else renderFavs();
+  };
+  input.onkeydown = e => { if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false); };
+  input.onblur = () => finish(true);
+}
+function chipGestures(chip, main, fav) {
+  let g = null;
+  main.addEventListener("pointerdown", e => {
+    if (e.button > 0) return;
+    try { main.setPointerCapture(e.pointerId); } catch { /* pointeur déjà parti */ }
+    g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, moved: false, long: false, over: null };
+    g.timer = setTimeout(() => { if (g && !g.moved) { g.long = true; navigator.vibrate?.(25); renameFav(chip, fav); } }, 500);
+  });
+  main.addEventListener("pointermove", e => {
+    if (!g || e.pointerId !== g.id || g.long) return;
+    const dx = e.clientX - g.x0, dy = e.clientY - g.y0;
+    if (!g.moved && Math.hypot(dx, dy) < 8) return;
+    if (!g.moved) { g.moved = true; clearTimeout(g.timer); chip.classList.add("dragging"); }
+    chip.style.transform = `translate(${dx}px, ${dy}px)`;
+    chip.style.pointerEvents = "none";
+    const over = document.elementFromPoint(e.clientX, e.clientY)?.closest("#favs .chip");
+    chip.style.pointerEvents = "";
+    g.over = over && over !== chip ? +over.dataset.i : null;
+    document.querySelectorAll("#favs .chip").forEach(c => c.classList.toggle("drop", +c.dataset.i === g.over));
+  });
+  const end = e => {
+    if (!g || e.pointerId !== g.id) return;
+    clearTimeout(g.timer);
+    const { moved, long, over } = g;
+    g = null;
+    chip.classList.remove("dragging");
+    chip.style.transform = "";
+    if (long) return;
+    if (moved) {
+      if (over != null) {
+        const list = [...state.favs];
+        list.splice(list.indexOf(fav), 1);
+        list.splice(over, 0, fav);
+        setFavs(list);
+      } else renderFavs();
+      return;
+    }
+    if (e.type === "pointerup") setPlace({ ...fav });
+  };
+  main.addEventListener("pointerup", end);
+  main.addEventListener("pointercancel", end);
+  main.addEventListener("contextmenu", e => e.preventDefault());
+  main.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setPlace({ ...fav }); } });
+}
+
+// Recherche (géocodage Open-Meteo)
+let searchTimer, searchAbort;
+const results = $("results");
+$("search").addEventListener("input", e => {
+  clearTimeout(searchTimer);
+  const q = e.target.value.trim();
+  if (q.length < 2) { results.hidden = true; return; }
+  searchTimer = setTimeout(() => runSearch(q), 300);
+});
+$("search").addEventListener("keydown", e => {
+  if (e.key === "Enter") { e.preventDefault(); results.querySelector(".res-main")?.click(); }
+  if (e.key === "Escape") results.hidden = true;
+  if (e.key === "ArrowDown") { e.preventDefault(); results.querySelector(".res-main")?.focus(); }
+});
+document.addEventListener("click", e => { if (!e.target.closest(".search")) results.hidden = true; });
+
+async function runSearch(q) {
+  searchAbort?.abort();
+  searchAbort = new AbortController();
+  try {
+    const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=8&language=fr&format=json`, { signal: searchAbort.signal });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const list = ((await r.json()).results || []).map(x => ({
+      name: x.name, region: [x.admin1, x.country].filter(Boolean).join(", "),
+      lat: x.latitude, lon: x.longitude, tz: x.timezone, elevation: x.elevation,
+    }));
+    results.innerHTML = "";
+    if (!list.length) results.innerHTML = '<li class="sub" style="padding:8px">Aucun lieu trouvé.</li>';
+    for (const p of list) {
+      const li = document.createElement("li");
+      const b = document.createElement("button");
+      b.className = "res-main";
+      b.innerHTML = "<span></span><span class=\"sub\"></span>";
+      b.firstChild.textContent = p.name;
+      b.lastChild.textContent = [p.region, p.elevation != null ? `${Math.round(p.elevation)} m` : ""].filter(Boolean).join(" · ");
+      b.onclick = () => { results.hidden = true; $("search").value = ""; delete p.elevation; setPlace(p); };
+      b.onkeydown = e => {
+        if (e.key === "ArrowDown") { e.preventDefault(); li.nextElementSibling?.querySelector(".res-main")?.focus(); }
+        if (e.key === "ArrowUp") { e.preventDefault(); (li.previousElementSibling?.querySelector(".res-main") || $("search")).focus(); }
+      };
+      const star = document.createElement("button");
+      star.className = "res-star";
+      const sync = () => {
+        const on = isFavorite(p);
+        star.textContent = on ? "★" : "☆";
+        star.classList.toggle("on", on);
+        star.title = on ? "Retirer des favoris" : "Ajouter aux favoris";
+        star.setAttribute("aria-label", star.title);
+      };
+      sync();
+      star.onclick = () => {
+        const { elevation, ...fav } = p;
+        setFavs(isFavorite(p) ? state.favs.filter(f => !sameLoc(f, p)) : [...state.favs, fav]);
+        sync();
+      };
+      li.append(b, star);
+      results.append(li);
+    }
+    results.hidden = false;
+  } catch (e) {
+    if (e.name !== "AbortError") { results.innerHTML = `<li class="sub" style="padding:8px">Recherche impossible : ${e.message}</li>`; results.hidden = false; }
+  }
+}
+
+// ---------- Interactions ----------
+const timeInput = $("time");
+// Barre des jours : le jour choisi reste au centre, la barre montre ±6 mois autour et défile sous le doigt ;
+// un appui sans glisser va au jour touché
+const DAY_SPAN = 365;
+const MONTHS = ["janv", "févr", "mars", "avr", "mai", "juin", "juil", "août", "sept", "oct", "nov", "déc"];
+function drawDayStrip() {
+  const c = $("dayCanvas"), dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+  if (!w) return;
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+  const g = c.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  const cs = getComputedStyle(document.documentElement), tok = n => cs.getPropertyValue(n).trim();
+  const k = w / DAY_SPAN, cx = w / 2, center = Date.UTC(state.year, 0, 1 + state.day);
+  const xOf = t => cx + (t - center) / 86400000 * k;
+  const trackY = h - 8;
+  g.fillStyle = tok("--line"); g.fillRect(0, trackY - 2, w, 4);
+  // Débuts de mois : trait ; nom du mois centré dans le mois (l'année à la place de « janv »)
+  g.font = `9.5px ${tok("--font-num")}`; g.textBaseline = "top"; g.textAlign = "center";
+  const d0 = new Date(center - 200 * 86400000);
+  for (let m = 0; m < 15; m++) {
+    const t = Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth() + m, 1), x = xOf(t);
+    const xm = (x + xOf(Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth() + m + 1, 1))) / 2;
+    if (xm < -30 || x > w + 30) continue;
+    const mo = new Date(t).getUTCMonth(), jan = mo === 0;
+    g.fillStyle = tok(jan ? "--fg" : "--muted");
+    g.fillRect(Math.round(x), trackY - (jan ? 7 : 5), 1, jan ? 11 : 9);
+    g.fillText(jan ? String(new Date(t).getUTCFullYear()) : MONTHS[mo], Math.round(xm), 1);
+  }
+  // Repère fixe du jour choisi, au centre (sous les noms de mois)
+  g.fillStyle = tok("--sun");
+  g.fillRect(Math.round(cx) - 1, 12, 2, h - 12);
+  g.beginPath(); g.arc(cx, trackY, 6, 0, 2 * Math.PI); g.fill();
+  g.strokeStyle = "#fff"; g.lineWidth = 2; g.stroke();
+}
+{
+  const el = $("dayStrip");
+  let x0 = null, y0, d0, moved;
+  el.addEventListener("pointerdown", e => {
+    x0 = e.clientX; y0 = state.year; d0 = state.day; moved = false;
+    try { el.setPointerCapture(e.pointerId); } catch { /* pointeur déjà parti */ }
+  });
+  el.addEventListener("pointermove", e => {
+    if (x0 === null) return;
+    const dd = Math.round((e.clientX - x0) / (el.clientWidth / DAY_SPAN));
+    if (!moved && Math.abs(e.clientX - x0) < 4) return;
+    moved = true;
+    if (Date.UTC(y0, 0, 1 + d0 - dd) !== Date.UTC(state.year, 0, 1 + state.day)) setDate(y0, d0 - dd);
+  });
+  el.addEventListener("pointerup", e => {
+    if (x0 === null) return;
+    if (!moved) {
+      const r = el.getBoundingClientRect();
+      setDate(state.year, state.day + Math.round((e.clientX - r.left - r.width / 2) / (r.width / DAY_SPAN)));
+    }
+    x0 = null;
+  });
+  el.addEventListener("pointercancel", () => { x0 = null; });
+  el.addEventListener("keydown", e => {
+    const step = { ArrowLeft: -1, ArrowRight: 1, PageDown: -30, PageUp: 30 }[e.key];
+    if (step) { e.preventDefault(); setDate(state.year, state.day + step); }
+  });
+}
+$("dateInput").addEventListener("click", e => { try { e.target.showPicker(); } catch { /* le navigateur ouvre lui-même */ } });
+$("dateInput").addEventListener("change", e => {
+  const v = e.target.value; if (!v) return;
+  const [y, m, d] = v.split("-").map(Number);
+  setDate(y, Math.round((Date.UTC(y, m - 1, d) - Date.UTC(y, 0, 1)) / 86400000));
+});
+$("prevDay").onclick = () => setDate(state.year, state.day - 1);
+$("nextDay").onclick = () => setDate(state.year, state.day + 1);
+$("today").onclick = () => setToday();
+timeInput.addEventListener("input", () => { state.minute = fracToMin(timeInput.value / TIME_STEPS); requestRender(); });
+$("opacity").addEventListener("input", e => { state.opacity = +e.target.value; save(); requestRender(); });
+function setMode(m) {
+  state.mode = m;
+  $("modeHard").setAttribute("aria-pressed", m === 0); $("modeSoft").setAttribute("aria-pressed", m === 1);
+  save(); requestRender();
+}
+$("modeHard").onclick = () => setMode(0);
+$("modeSoft").onclick = () => setMode(1);
+function setCollapsed(c) {
+  $("panel").classList.toggle("collapsed", c);
+  $("grab").setAttribute("aria-expanded", !c);
+  drawStrip(); drawDayStrip();
+}
+// Glisser la barre du haut : vers le bas = réduire, vers le haut = agrandir
+{
+  let y0 = null, moved = false;
+  const grab = $("grab");
+  grab.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    y0 = e.clientY; moved = false;
+    try { grab.setPointerCapture(e.pointerId); } catch { /* pointeur déjà parti */ }
+  });
+  // Le panneau suit le geste dès 20 px, sans attendre que le doigt se lève
+  grab.addEventListener("pointermove", e => {
+    if (y0 === null) return;
+    const dy = e.clientY - y0;
+    if (Math.abs(dy) < 20) return;
+    moved = true;
+    setCollapsed(dy > 0);
+    y0 = e.clientY;
+  });
+  grab.addEventListener("pointerup", () => {
+    if (y0 === null) return;
+    y0 = null;
+    if (!moved) setCollapsed(!$("panel").classList.contains("collapsed"));  // simple appui
+  });
+  grab.addEventListener("pointercancel", () => { y0 = null; });
+}
+
+let playing = null, lastTick = 0;
+// Boucle de la journée : de 1h avant le lever à 1h après le coucher (horizon plat) du jour choisi ;
+// journée entière en cas de jour ou de nuit polaire
+function playRange() {
+  const alts = state.sunSeries;
+  let first = -1, last = -1;
+  if (alts) alts.forEach((v, i) => { if (v > 0) { if (first < 0) first = i; last = i; } });
+  if (first < 0 || (first === 0 && last === alts.length - 1)) return [0, 1435];
+  return [Math.max(0, first * 5 - 60), Math.min(1435, last * 5 + 65)];
+}
+function setPlay(kind) {
+  playing = playing === kind ? null : kind;
+  $("playDay").setAttribute("aria-pressed", playing === "day");
+  $("playYear").setAttribute("aria-pressed", playing === "year");
+  if (playing) requestAnimationFrame(tick);
+}
+function tick(ts) {
+  if (!playing) return;
+  if (ts - lastTick > (playing === "day" ? 45 : 90)) {
+    lastTick = ts;
+    if (playing === "day") {
+      const [a, b] = playRange();
+      state.minute = state.minute < a || state.minute >= b ? a : state.minute + 5;
+      syncTimeInput(); render();
+    }
+    else setDate(state.year, (state.day + 1) % (isLeap(state.year) ? 366 : 365));
+  }
+  requestAnimationFrame(tick);
+}
+$("playDay").onclick = () => setPlay("day");
+$("playYear").onclick = () => setPlay("year");
+
+// Clavier du téléphone : le bas du panneau se colle au haut du clavier, et la liste des résultats
+// ne dépasse pas le haut de la zone visible (sinon le champ passe sous la barre du navigateur)
+if (window.visualViewport) {
+  const vv = visualViewport, panel = $("panel");
+  const fit = () => {
+    const kb = Math.max(0, innerHeight - vv.height - vv.offsetTop);
+    panel.style.bottom = kb > 50 ? `${Math.round(kb)}px` : "";
+    panel.style.setProperty("--kb", `${Math.round((kb > 50 ? kb : 0) + 8)}px`);
+    if (vv.offsetTop > 0 && document.activeElement === $("search")) window.scrollTo(0, 0);
+    const placeBottom = $("results").parentElement.getBoundingClientRect().bottom;
+    $("results").style.maxHeight = `${Math.max(80, Math.min(320, placeBottom - 34 - 8 - vv.offsetTop))}px`;
+  };
+  // Sur écran tactile, le champ du lieu se détache du panneau tant qu'on écrit
+  const placeBox = $("search").closest(".place"), touch = matchMedia("(pointer: coarse)");
+  const setTyping = on => { panel.classList.toggle("typing", on && touch.matches); fit(); };
+  placeBox.addEventListener("focusin", () => setTyping(true));
+  placeBox.addEventListener("focusout", () => setTimeout(() => {
+    if (!placeBox.contains(document.activeElement)) setTyping(false);
+  }));
+  // Lieu choisi dans la liste : on ferme le clavier et le champ reprend sa place
+  $("results").addEventListener("click", () => setTimeout(() => {
+    if ($("results").hidden) { document.activeElement?.blur(); setTyping(false); }
+  }));
+  vv.addEventListener("resize", fit);
+  vv.addEventListener("scroll", fit);
+  $("search").addEventListener("focus", () => setTimeout(fit, 300));
+  $("search").addEventListener("input", fit);
+}
+
+let moveTimer;
+map.on("moveend", () => { requestRender(); clearTimeout(moveTimer); moveTimer = setTimeout(loadGrid, 150); });
+window.addEventListener("resize", () => { drawStrip(); drawDayStrip(); });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawStrip);
+
+// ---------- Démarrage ----------
+$("panel").setAttribute("aria-label", APP_NAME);
+$("opacity").value = state.opacity;
+setMode(state.mode);
+if (!gl) setStatus("WebGL indisponible sur ce navigateur");
+else try { initGL(); } catch (e) { setStatus("Erreur WebGL"); console.error(e); }
+const nowParts = setToday();
+state.minute = Math.round((nowParts.hour * 60 + nowParts.minute) / 5) * 5 % 1440;
+// si on ouvre la page la nuit, on se place à 10h
+if (sunPosition(dateAt(state.minute), state.place.lat, state.place.lon).alt <= 0) state.minute = 600;
+setPlace(state.place, false);
+// Vue de départ : tous les favoris, avec de la marge, au-dessus du panneau du bas
+if (state.favs.length > 1) {
+  const b = L.latLngBounds(state.favs.map(f => [f.lat, f.lon])).pad(0.08);
+  map.options.zoomSnap = 0.25;  // cadrage au quart de niveau près, sinon le zoom entier est souvent trop large
+  map.fitBounds(b, { paddingTopLeft: [20, 50], paddingBottomRight: [20, $("panel").offsetHeight + 20], animate: false });
+  map.options.zoomSnap = 1;
+}
+save();
+loadGrid();
+</script>
+</body>
+</html>
