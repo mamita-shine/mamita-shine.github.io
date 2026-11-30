@@ -12,9 +12,19 @@ Carte interactive des zones à l'ombre et au soleil créées par le relief, part
 - Fonds de carte, au choix par l'icône des calques sur la carte : OpenTopoMap, OpenStreetMap, satellite Esri, et cartes officielles de France (IGN), Suisse (swisstopo, dont la carte au 1:10'000), Autriche (basemap.at), Allemagne et Europe (BKG TopPlusOpen), Espagne (IGN), Belgique (NGI), Norvège (Kartverket), États-Unis (USGS) et Japon (GSI).
 - Itinéraires à cocher dans la même liste, sous les fonds de carte, par-dessus n'importe quel fond : sentiers de randonnée OpenStreetMap (Waymarked Trails), chemins de randonnée suisses (swisstopo), itinéraires SuisseMobile (dessinés sous les chemins suisses), et en hiver les itinéraires suisses de ski de randonnée et de raquettes (swisstopo / CAS) ainsi que les pistes de ski du monde entier (OpenSnowMap). Ils passent au-dessus des ombres. Quand au moins un est coché, l'icône ⚙ montre aussi leur opacité (60 % par défaut) et leur légende.
 
+- Hors ligne (⚙ › Hors ligne) : « Télécharger une zone… » grise la carte autour d'un carré clair ; on déplace et zoome la carte pour y placer la zone, puis on choisit le fond, les itinéraires et le détail max (taille estimée avant de lancer). Le relief, nécessaire aux ombres, est toujours inclus, avec 12 km de marge autour de la zone. « Cartes téléchargées » liste les zones avec leurs données, les montre sur la carte et permet de les supprimer. Tout reste sur l'appareil, sans compte. Seuls les fournisseurs qui l'autorisent sont proposés (cartes officielles, itinéraires swisstopo) : OpenStreetMap, OpenTopoMap, Esri, Waymarked Trails et OpenSnowMap ne le sont pas. Il faut ouvrir l'app en https (le site en ligne).
+
+## Stockage hors ligne
+
+`sw.js` (service worker) garde deux réserves : « sm-app » pour les fichiers de l'app, que le bouton « ⚠ Mise à jour » vide, et « sm-tiles » pour les tuiles des zones téléchargées, que la mise à jour ne touche jamais. La liste des zones est dans IndexedDB (« shadows-map-offline »). Une tuile partagée par deux zones n'est effacée qu'avec la dernière. Seul l'effacement des données du site dans le navigateur (ou la désinstallation de l'app) supprime tout ; l'app demande un stockage persistant pour éviter le nettoyage automatique.
+
 ## Deux sites, un seul fichier
 
 Les mêmes fichiers servent deux sites : https://shadows-map.github.io/ (« Shadows Map ») et https://mamita-shine.github.io/ (« Mamita Shine », pour randonner au soleil). Le nom, la favicon, l'icône de raccourci et le manifeste sont choisis selon l'adresse. Les fichiers `mamita-shine-*` et `mamita-shine.webmanifest` sont ceux de Mamita Shine. `mamita-shine-flyer.png` (2048 px) est la même icône en grand, pour les flyers ; le site ne l'utilise pas. Pour tester ailleurs, ajouter `?app=mamita-shine` ou `?app=shadows-map` à l'adresse.
+
+## Nouvelle version
+
+À chaque mise en ligne, augmenter `APP_VERSION` dans `index.html`. Les personnes qui ont l'app ouverte (ou en raccourci) voient alors le bouton « ⚠ Mise à jour » en haut au centre : il recharge la page depuis le serveur, sans perdre les favoris ni les réglages.
 
 ## Utilisation
 
