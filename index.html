@@ -321,7 +321,11 @@ input[type=range] { width: 100%; margin: 0; accent-color: var(--sun) }
   <label class="dl-row">Nom <input id="dlName" type="text" maxlength="40"></label>
   <label class="dl-row">Fond <select id="dlBase"></select></label>
   <div class="dl-row dl-top"><span>Couches</span><div id="dlOverlays" class="dl-checks"></div></div>
-  <label class="dl-row dl-fixed"><input type="checkbox" checked disabled> Relief (ombres) : toujours inclus</label>
+  <label class="dl-row">Relief <select id="dlRelief" title="Le relief, nécessaire aux ombres, est toujours inclus">
+    <option value="13">complet (ombres fines, un point tous les ~20 m)</option>
+    <option value="12">léger (≈ 3,5× moins lourd, ombres un peu lissées)</option>
+  </select></label>
+  <div class="dl-hint">Le relief est toujours inclus : il sert aux ombres, à l'estompage et aux courbes de niveau.</div>
   <label class="dl-row">Détail max <select id="dlZoom"></select></label>
   <div id="dlEstimate" class="dl-hint"></div>
   <div id="dlProgress" class="dl-progress" hidden><div class="dl-track"><span id="dlBar"></span></div><span id="dlProgText"></span></div>
@@ -413,8 +417,9 @@ function save() {
 }
 const DEFAULT_FAVS = [
   { name: "Château de Rosamur", region: "Chemin des Charmilles 9, Lausanne", lat: 46.53099, lon: 6.62262, tz: "Europe/Zurich" },
-  { name: "La Fouly", region: "Canton du Valais, Suisse", lat: 45.9336, lon: 7.0977, tz: "Europe/Zurich" },
-  { name: "Les Plans-sur-Bex", region: "Canton de Vaud, Suisse", lat: 46.2546, lon: 7.1007, tz: "Europe/Zurich" },
+  // (La Fouly : LV95 2'573'593.99 / 1'087'010.31 ; Les Plans-sur-Bex : 2'573'040.35 / 1'122'736.30, convertis par swisstopo REFRAME)
+  { name: "La Fouly", region: "Canton du Valais, Suisse", lat: 45.934165, lon: 7.098225, tz: "Europe/Zurich" },
+  { name: "Les Plans-sur-Bex", region: "Canton de Vaud, Suisse", lat: 46.255514, lon: 7.089028, tz: "Europe/Zurich" },
 ];
 let seeded = false;
 try {
@@ -424,11 +429,16 @@ try {
 } catch { /* ignore */ }
 // Favoris par défaut, ajoutés une seule fois : ceux qu'on supprime ensuite ne reviennent pas
 if (!seeded) state.favs = [...DEFAULT_FAVS.filter(d => !state.favs.some(f => Math.abs(f.lat - d.lat) < 1e-3 && Math.abs(f.lon - d.lon) < 1e-3)), ...state.favs];
-// L'ancien favori par défaut « Lausanne » (centre-ville) devient le Château de Rosamur
+// Anciens favoris par défaut encore enregistrés sur l'appareil : « Lausanne » (centre-ville) devient le
+// Château de Rosamur ; La Fouly et Les Plans-sur-Bex passent à leur position précise
 {
-  const isOldLausanne = p => p && p.name === "Lausanne" && Math.abs(p.lat - 46.5197) < 1e-3 && Math.abs(p.lon - 6.6323) < 1e-3;
-  state.favs = state.favs.map(f => isOldLausanne(f) ? { ...DEFAULT_FAVS[0] } : f);
-  if (isOldLausanne(state.place)) state.place = { ...DEFAULT_FAVS[0] };
+  const OLD = [["Lausanne", 46.5197, 6.6323, 0], ["La Fouly", 45.9336, 7.0977, 1], ["Les Plans-sur-Bex", 46.2546, 7.1007, 2]];
+  const upgrade = p => {
+    const o = p && OLD.find(([name, lat, lon]) => p.name === name && Math.abs(p.lat - lat) < 1e-4 && Math.abs(p.lon - lon) < 1e-4);
+    return o ? { ...DEFAULT_FAVS[o[3]] } : p;
+  };
+  state.favs = state.favs.map(upgrade);
+  state.place = upgrade(state.place);
 }
 if (!state.place) state.place = { ...DEFAULT_FAVS[1] };
 state.tz = state.place.tz || browserTz;
@@ -472,6 +482,9 @@ const BASES = [
     ["topo", "OpenTopoMap", "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", 17, "© OpenStreetMap, SRTM | OpenTopoMap (CC-BY-SA)"],
     ["osm", "OpenStreetMap", "https://tile.openstreetmap.org/{z}/{x}/{y}.png", 19, "© OpenStreetMap"],
     ["esri", "Satellite (Esri)", "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", 18, "Esri, Maxar, Earthstar"],
+    // carte vectorielle dessinée par MapLibre (voir « OpenFreeMap (ultralight) ») ; l'adresse est la clé de
+    // rangement hors ligne, sans la date de version d'OpenFreeMap
+    ["ultralight", "OpenFreeMap (ultralight)", "https://tiles.openfreemap.org/planet/_/{z}/{x}/{y}.pbf", 14, "© OpenFreeMap, OpenStreetMap"],
   ]},
   { group: "Cartes topo officielles", items: [
     ["ign", "France · Plan IGN", geopf("GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2", "image/png"), 19, "© IGN Géoplateforme"],
@@ -489,9 +502,112 @@ const BASES = [
 // Chaque fond est agrandi au-delà de son dernier niveau réel (maxNativeZoom) plutôt que d'afficher du vide
 const MAX_ZOOM = 19;
 const baseDefs = {}, baseLayers = {};
+// ---------- OpenFreeMap (ultralight) ----------
+// Tuiles vectorielles OpenFreeMap (données OpenStreetMap) dessinées par MapLibre, avec estompage et courbes
+// de niveau calculés depuis le relief Terrain Tiles (le même que pour les ombres : rien de plus à télécharger).
+// Les bibliothèques ne se chargent que si on choisit ce fond. Toutes les requêtes passent par la page
+// (protocole « smc:// »), pour que sw.js puisse servir les tuiles téléchargées hors ligne.
+const OFM = "https://tiles.openfreemap.org/planet";
+const DEM_TILES = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
+const OFM_GLYPHS = "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf";
+const OFM_FONTS = ["Noto Sans Regular", "Noto Sans Bold", "Noto Sans Italic"];
+const OFM_RANGES = ["0-255", "256-511", "8192-8447", "9472-9727"];  // latin, accents, ponctuation, ▲
+const MAPLIBRE_FILES = [
+  "https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.css",
+  "https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.js",
+  "https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js",
+  "https://unpkg.com/maplibre-contour@0.0.7/dist/index.min.js",
+];
+let mapLibreReady = null;
+const loadMapLibre = () => mapLibreReady ||= MAPLIBRE_FILES.reduce((p, src) => p.then(() => new Promise((res, rej) => {
+  const css = src.endsWith(".css"), el = document.createElement(css ? "link" : "script");
+  if (css) { el.rel = "stylesheet"; el.href = src; } else el.src = src;
+  el.onload = res; el.onerror = () => { mapLibreReady = null; rej(new Error(src)); };
+  document.head.append(el);
+})), Promise.resolve()).then(() => {
+  maplibregl.addProtocol("smc", async (params, abort) => {
+    const r = await fetch(`https://${params.url.slice(6)}`, { signal: abort.signal });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return { data: params.type === "json" ? await r.json() : params.type === "string" ? await r.text() : await r.arrayBuffer() };
+  });
+});
+const smc = url => url.replace("https://", "smc://");
+async function ultraLightStyle() {
+  await loadMapLibre();
+  const tj = await (await fetch(OFM)).json();  // donne l'adresse datée des tuiles de la semaine
+  const dem = new mlcontour.DemSource({ url: DEM_TILES, encoding: "terrarium", maxzoom: 13, worker: false });
+  // Le module garde en mémoire les tuiles calculées et renverrait le même bloc de données, déjà transmis
+  // au dessin de MapLibre (erreur « already detached ») : on renvoie une copie à chaque fois
+  const copied = fn => async (params, abort) => {
+    const r = await fn(params, abort);
+    return r?.data instanceof ArrayBuffer || ArrayBuffer.isView(r?.data) ? { ...r, data: r.data.slice(0) } : r;
+  };
+  maplibregl.addProtocol(dem.sharedDemProtocolId, copied(dem.sharedDemProtocolV4));
+  maplibregl.addProtocol(dem.contourProtocolId, copied(dem.contourProtocolV4));
+  const F = ["Noto Sans Regular"], FB = ["Noto Sans Bold"], FI = ["Noto Sans Italic"];
+  const cls = (...c) => ["match", ["get", "class"], c, true, false];
+  return {
+    version: 8,
+    glyphs: smc(OFM_GLYPHS),
+    sources: {
+      omt: { type: "vector", tiles: tj.tiles.map(smc), minzoom: 0, maxzoom: tj.maxzoom || 14 },
+      dem: { type: "raster-dem", tiles: [smc(DEM_TILES)], encoding: "terrarium", tileSize: 256, maxzoom: 13 },
+      contours: { type: "vector", maxzoom: 15, tiles: [dem.contourProtocolUrl({
+        multiplier: 1, elevationKey: "ele", levelKey: "level", contourLayer: "contours",
+        thresholds: { 10: [200, 1000], 11: [100, 500], 12: [50, 250], 13: [20, 100], 14: [20, 100], 15: [10, 50] } })] },
+    },
+    layers: [
+      { id: "bg", type: "background", paint: { "background-color": "#f3f0e8" } },
+      { id: "grass", type: "fill", source: "omt", "source-layer": "landcover", filter: cls("grass"), paint: { "fill-color": "#e6ecd3", "fill-opacity": 0.7 } },
+      { id: "wood", type: "fill", source: "omt", "source-layer": "landcover", filter: cls("wood", "forest"), paint: { "fill-color": "#c9ddb4" } },
+      { id: "rock", type: "fill", source: "omt", "source-layer": "landcover", filter: cls("rock", "sand"), paint: { "fill-color": "#e4ded4" } },
+      { id: "ice", type: "fill", source: "omt", "source-layer": "landcover", filter: cls("ice"), paint: { "fill-color": "#eef6fb" } },
+      { id: "ice-edge", type: "line", source: "omt", "source-layer": "landcover", filter: cls("ice"), paint: { "line-color": "#7fb3d5", "line-width": 0.6 } },
+      { id: "residential", type: "fill", source: "omt", "source-layer": "landuse", filter: cls("residential"), paint: { "fill-color": "#e9e2d6" } },
+      { id: "hillshade", type: "hillshade", source: "dem", paint: { "hillshade-exaggeration": 0.45, "hillshade-shadow-color": "#5b5040", "hillshade-highlight-color": "#ffffff", "hillshade-accent-color": "#6b5e4c" } },
+      { id: "water", type: "fill", source: "omt", "source-layer": "water", paint: { "fill-color": "#a7cbe4" } },
+      { id: "river", type: "line", source: "omt", "source-layer": "waterway", paint: { "line-color": "#6fa8d6", "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.5, 15, 2] } },
+      { id: "contour", type: "line", source: "contours", "source-layer": "contours", paint: { "line-color": "#a0784a", "line-opacity": 0.55, "line-width": ["match", ["get", "level"], 1, 1, 0.5] } },
+      { id: "contour-label", type: "symbol", source: "contours", "source-layer": "contours", filter: [">", ["get", "level"], 0],
+        layout: { "symbol-placement": "line", "text-size": 10, "text-field": ["number-format", ["get", "ele"], {}], "text-font": F },
+        paint: { "text-color": "#8a6236", "text-halo-color": "#f3f0e8", "text-halo-width": 1.2 } },
+      { id: "path", type: "line", source: "omt", "source-layer": "transportation", filter: cls("path", "track"), minzoom: 12,
+        paint: { "line-color": "#b3342a", "line-width": 1, "line-dasharray": [3, 2] } },
+      { id: "minor", type: "line", source: "omt", "source-layer": "transportation", filter: cls("minor", "service", "tertiary"),
+        paint: { "line-color": "#ffffff", "line-width": ["interpolate", ["linear"], ["zoom"], 11, 0.8, 15, 3] } },
+      { id: "major", type: "line", source: "omt", "source-layer": "transportation", filter: cls("primary", "secondary", "trunk", "motorway"),
+        paint: { "line-color": "#f3c56b", "line-width": ["interpolate", ["linear"], ["zoom"], 8, 1, 15, 5] } },
+      { id: "boundary", type: "line", source: "omt", "source-layer": "boundary", filter: ["<=", ["get", "admin_level"], 2],
+        paint: { "line-color": "#9b4f8f", "line-width": 1.5, "line-dasharray": [4, 2] } },
+      { id: "water-name", type: "symbol", source: "omt", "source-layer": "water_name", layout: { "text-field": ["get", "name"], "text-font": FI, "text-size": 11 },
+        paint: { "text-color": "#3f7cb3", "text-halo-color": "#fff", "text-halo-width": 1 } },
+      // les plus hauts sommets d'abord, quand la place manque
+      { id: "peak", type: "symbol", source: "omt", "source-layer": "mountain_peak",
+        layout: { "text-field": ["concat", "▲ ", ["get", "name"], ["case", ["has", "ele"], ["concat", "\n", ["get", "ele"], " m"], ""]],
+          "text-font": F, "text-size": 10.5, "text-anchor": "top", "text-padding": 6, "symbol-sort-key": ["-", 0, ["coalesce", ["get", "ele"], 0]] },
+        paint: { "text-color": "#5a4632", "text-halo-color": "#fff", "text-halo-width": 1.2 } },
+      { id: "place", type: "symbol", source: "omt", "source-layer": "place", filter: ["match", ["get", "class"], ["city", "town", "village", "hamlet"], true, false],
+        layout: { "text-field": ["get", "name"], "text-font": FB, "text-size": ["match", ["get", "class"], "city", 15, "town", 13, "village", 12, 11] },
+        paint: { "text-color": "#2a2a2a", "text-halo-color": "#fff", "text-halo-width": 1.5 } },
+    ],
+  };
+}
+const UltraLightLayer = L.LayerGroup.extend({
+  onAdd(m) {
+    L.LayerGroup.prototype.onAdd.call(this, m);
+    if (this.getLayers().length) return;
+    setStatus("Chargement d'OpenFreeMap…");
+    ultraLightStyle().then(style => {
+      if (!this._map || this.getLayers().length) return;
+      this.addLayer(L.maplibreGL({ style, interactive: false, attribution: "© OpenFreeMap, OpenStreetMap · relief Terrain Tiles" }));
+      setStatus("");
+    }).catch(e => { console.error(e); setStatus("OpenFreeMap indisponible"); });
+  },
+});
+
 for (const g of BASES) for (const [id, label, url, maxZoom, attribution] of g.items) {
   baseDefs[id] = { url, maxZoom, attribution };
-  baseLayers[label] = L.tileLayer(url, { maxZoom: MAX_ZOOM, maxNativeZoom: maxZoom, attribution });
+  baseLayers[label] = id === "ultralight" ? new UltraLightLayer() : L.tileLayer(url, { maxZoom: MAX_ZOOM, maxNativeZoom: maxZoom, attribution });
   baseLayers[label].baseId = id;
 }
 // swisstopo : en zoom proche, la carte nationale 1:10'000 prend le relais (Suisse seulement ;
@@ -1465,12 +1581,15 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawStrip)
 const TILE_CACHE = "sm-tiles";
 const OFFLINE_OK = isSecureContext && "serviceWorker" in navigator && "caches" in window && "indexedDB" in window;
 if (OFFLINE_OK) navigator.serviceWorker.register("sw.js").catch(() => {});
-const DL_BASES = ["swiss", "ign", "ignphoto", "austria", "germany", "spain", "belgium", "norway", "usa", "japan"];
+const DL_BASES = ["ultralight", "swiss", "ign", "ignphoto", "austria", "germany", "spain", "belgium", "norway", "usa", "japan"];
 const DL_OVERLAYS = ["hikeCh", "suisseMobile", "skiTour", "snowshoe"];
-const DEM_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
 const DEM_ZOOMS = [5, 13];       // niveaux utilisés par le calcul des ombres (voir neededRange)
 const DL_MAX_TILES = 30000;
 const TILE_KB = { base: 30, overlay: 4, dem: 90 };  // tailles moyennes, pour l'estimation
+// OpenFreeMap (ultralight) : autorise le hors ligne jusqu'à 3 000 tuiles / 50 Mo par téléchargement,
+// 4 requêtes à la fois ; ses tuiles pèsent plus aux petits zooms (mesuré sur la Suisse)
+const OFM_MAX = { tiles: 3000, bytes: 50e6 };
+const ofmTileKB = z => z <= 9 ? 220 : z === 10 ? 117 : z === 11 ? 55 : z === 12 ? 28 : z === 13 ? 19 : 14;
 const baseLabel = id => Object.keys(baseLayers).find(k => baseLayers[k].baseId === id) || id;
 const overlayDef = id => OVERLAYS.find(o => o.id === id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -1526,23 +1645,34 @@ function tileUrls(tpl, z0, z1, b, out) {
 function dlPlan() {
   const b = holeBounds(), zMax = +$("dlZoom").value, z0 = Math.max(3, Math.min(zMax, Math.floor(map.getZoom()) - 3));
   const base = $("dlBase").value, overlays = [...$("dlOverlays").querySelectorAll("input:checked")].map(i => i.value);
-  const sets = { base: new Set(), overlay: new Set(), dem: new Set() };
+  const ultra = base === "ultralight", sets = { base: new Set(), overlay: new Set(), dem: new Set(), extra: new Set() };
   tileUrls(baseDefs[base].url, z0, Math.min(zMax, baseDefs[base].maxZoom), b, sets.base);
   for (const id of overlays) tileUrls(overlayDef(id).url, z0, Math.min(zMax, overlayDef(id).maxNative || 18), b, sets.overlay);
   const c = b.getCenter(), dLat = REACH / 111320, dLon = REACH / (111320 * Math.cos(c.lat * rad));
   const demB = L.latLngBounds([b.getSouth() - dLat, b.getWest() - dLon], [b.getNorth() + dLat, b.getEast() + dLon]);
-  tileUrls(DEM_URL, DEM_ZOOMS[0], DEM_ZOOMS[1], demB, sets.dem);
-  const estimate = sets.base.size * TILE_KB.base * 1e3 + sets.overlay.size * TILE_KB.overlay * 1e3 + sets.dem.size * TILE_KB.dem * 1e3;
-  return { bounds: b, base, overlays, z0, zMax, urls: [...sets.base, ...sets.overlay, ...sets.dem], estimate };
+  // relief léger : sans le zoom 13 ; hors ligne, sw.js refait ces tuiles à partir du zoom 12
+  const demMax = +$("dlRelief").value;
+  tileUrls(DEM_TILES, DEM_ZOOMS[0], demMax, demB, sets.dem);
+  // OpenFreeMap : aussi sa description, ses polices et les bibliothèques MapLibre (gardées avec la zone,
+  // pour qu'une mise à jour de l'app ne les efface pas)
+  if (ultra) for (const u of [OFM, ...MAPLIBRE_FILES, ...OFM_FONTS.flatMap(f => OFM_RANGES.map(r =>
+    OFM_GLYPHS.replace("{fontstack}", encodeURIComponent(f)).replace("{range}", r)))]) sets.extra.add(u);
+  const baseBytes = ultra ? [...sets.base].reduce((s, u) => s + ofmTileKB(+u.split("/").at(-3)) * 1e3, 0) : sets.base.size * TILE_KB.base * 1e3;
+  const estimate = baseBytes + sets.overlay.size * TILE_KB.overlay * 1e3 + sets.dem.size * TILE_KB.dem * 1e3 + sets.extra.size * 60e3;
+  return { bounds: b, base, overlays, z0, zMax, demMax, urls: [...sets.base, ...sets.overlay, ...sets.dem, ...sets.extra], estimate,
+    ofm: ultra ? { tiles: sets.base.size, bytes: baseBytes } : null };
 }
 function renderEstimate() {
   if ($("dlSheet").hidden || dlRunning) return;
   const p = dlPlan(), tooBig = p.urls.length > DL_MAX_TILES;
+  const ofmOver = p.ofm && (p.ofm.tiles > OFM_MAX.tiles || p.ofm.bytes > OFM_MAX.bytes);
   $("dlEstimate").textContent = tooBig
     ? `Zone trop grande (${p.urls.length.toLocaleString("fr")} tuiles) : zoome davantage ou baisse le détail max.`
-    : `≈ ${p.urls.length.toLocaleString("fr")} tuiles, ≈ ${fmtMB(p.estimate)} · zoom ${p.z0} à ${p.zMax}`;
-  $("dlEstimate").style.color = tooBig ? "#c0392b" : "";
-  $("dlGo").disabled = tooBig;
+    : ofmOver
+      ? `OpenFreeMap limite à 3 000 tuiles et 50 Mo par téléchargement (ici ${p.ofm.tiles.toLocaleString("fr")} tuiles, ≈ ${fmtMB(p.ofm.bytes)}). Baisse le détail max ou découpe en plusieurs zones.`
+      : `≈ ${p.urls.length.toLocaleString("fr")} tuiles, ≈ ${fmtMB(p.estimate)} · zoom ${p.z0} à ${p.zMax}`;
+  $("dlEstimate").style.color = tooBig || ofmOver ? "#c0392b" : "";
+  $("dlGo").disabled = tooBig || ofmOver;
 }
 
 function openDlSheet() {
@@ -1574,6 +1704,7 @@ new ResizeObserver(layoutHole).observe($("dlSheet"));
 addEventListener("resize", () => { layoutHole(); renderEstimate(); });
 map.on("moveend", renderEstimate);
 $("dlZoom").addEventListener("change", renderEstimate);
+$("dlRelief").addEventListener("change", renderEstimate);
 // le fond choisi s'affiche sur la carte, pour voir ce qui sera téléchargé
 $("dlBase").addEventListener("change", () => { setBase($("dlBase").value); renderEstimate(); });
 $("dlOverlays").addEventListener("change", renderEstimate);
@@ -1582,7 +1713,11 @@ $("dlCancel").onclick = () => { if (dlRunning) dlAbort = true; else closeDlSheet
 
 // Téléchargement : 6 tuiles à la fois ; les tuiles déjà gardées (autre zone) ne sont pas refaites
 let dlRunning = false, dlAbort = false;
+// Les tuiles OpenFreeMap sont rangées sans leur date de version (« /planet/_/ ») : on les télécharge
+// à l'adresse datée de la semaine, que donne la description d'OpenFreeMap
+let ofmPrefix = null;
 async function fetchTile(url) {
+  if (url.includes("/planet/_/")) url = url.replace(`${OFM}/_/`, ofmPrefix);
   try { const r = await fetch(url, { mode: "cors", credentials: "omit" }); if (r.ok) return r; } catch { /* essai sans CORS */ }
   try { const r = await fetch(url, { mode: "no-cors" }); return r.type === "opaque" ? r : null; } catch { return null; }
 }
@@ -1594,6 +1729,10 @@ $("dlGo").onclick = async () => {
   navigator.storage?.persist?.().catch(() => {});  // demande au navigateur de ne pas effacer ces données s'il manque de place
   $("dlGo").disabled = true; $("dlCancel").textContent = "Arrêter";
   $("dlProgress").hidden = false;
+  if (p.ofm) {
+    try { ofmPrefix = (await (await fetch(OFM, { cache: "no-store" })).json()).tiles[0].split("{z}")[0]; }
+    catch { $("dlProgText").textContent = "OpenFreeMap ne répond pas"; dlRunning = false; $("dlGo").disabled = false; $("dlCancel").textContent = "Annuler"; return; }
+  }
   const cache = await caches.open(TILE_CACHE);
   let i = 0, done = 0, failed = 0, bytes = 0;
   const show = () => {
@@ -1613,12 +1752,12 @@ $("dlGo").onclick = async () => {
     }
   };
   show();
-  await Promise.all(Array.from({ length: 6 }, worker));
+  await Promise.all(Array.from({ length: p.ofm ? 4 : 6 }, worker));  // OpenFreeMap : 4 requêtes à la fois
   const urls = p.urls.slice(0, done);
   const zone = {
     id: Date.now().toString(36), name: $("dlName").value.trim() || "Zone", date: Date.now(),
     bounds: [[p.bounds.getSouth(), p.bounds.getWest()], [p.bounds.getNorth(), p.bounds.getEast()]],
-    base: p.base, overlays: p.overlays, z0: p.z0, zMax: p.zMax, urls, bytes, failed, complete: !dlAbort && done === p.urls.length,
+    base: p.base, overlays: p.overlays, z0: p.z0, zMax: p.zMax, demMax: p.demMax, urls, bytes, failed, complete: !dlAbort && done === p.urls.length,
   };
   // une zone arrêtée en cours reste enregistrée (incomplète), pour pouvoir supprimer ses tuiles ensuite
   if (urls.length) await zonesDb.put(zone);
@@ -1641,7 +1780,7 @@ async function openZoneList() {
     const data = [
       `Fond : ${esc(baseLabel(z.base))}`,
       z.overlays.length ? `Couches : ${z.overlays.map(id => esc(overlayDef(id)?.label || id)).join(", ")}` : "Couches : aucune",
-      "Relief (ombres) : inclus",
+      `Relief (ombres) : ${z.demMax === 12 ? "léger" : "complet"}`,
       `Zoom ${z.z0} à ${z.zMax} · ${z.urls.length.toLocaleString("fr")} tuiles · ${fmtMB(z.bytes)}`,
     ];
     if (!z.complete) data.push(`Incomplète${z.failed ? ` (${z.failed} tuiles en échec)` : ""}`);
@@ -1683,7 +1822,7 @@ $("dlListClose").onclick = closeZoneList;
 // APP_VERSION est à augmenter à chaque mise en ligne. L'app compare la sienne à celle du index.html en ligne :
 // s'il est plus récent, le bouton « ⚠ Mise à jour » apparaît ; il recharge la page depuis le serveur
 // (favoris et réglages conservés). Vérifié à l'ouverture, au retour sur l'app et toutes les 30 minutes.
-const APP_VERSION = 2;
+const APP_VERSION = 5;
 async function checkVersion() {
   try {
     const txt = await (await fetch(`./?check=${Date.now()}`, { cache: "no-store" })).text();
