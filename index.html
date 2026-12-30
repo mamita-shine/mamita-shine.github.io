@@ -1278,6 +1278,7 @@ function renderFavMarkers() {
     // Zone d'appui invisible et large autour du point, pour viser sans précision
     L.circleMarker([f.lat, f.lon], { radius: 22, stroke: false, fillColor: "#000", fillOpacity: 0 }).on("click", go).addTo(favLayer);
   });
+  if (meDot) meDot.bringToFront();  // les favoris redessinés passeraient sinon devant ma position
 }
 function renameFav(chip, fav) {
   const input = document.createElement("input");
