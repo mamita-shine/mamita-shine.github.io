@@ -1265,6 +1265,7 @@ function renderFavMarkers() {
     // Zone d'appui invisible et large autour du point, pour viser sans précision
     L.circleMarker([f.lat, f.lon], { radius: 22, stroke: false, fillColor: "#000", fillOpacity: 0 }).on("click", go).addTo(favLayer);
   });
+  if (meDot) meDot.bringToFront();  // les favoris redessinés passeraient sinon devant ma position
 }
 function renameFav(chip, fav) {
   const input = document.createElement("input");
@@ -1822,7 +1823,7 @@ $("dlListClose").onclick = closeZoneList;
 // APP_VERSION est à augmenter à chaque mise en ligne. L'app compare la sienne à celle du index.html en ligne :
 // s'il est plus récent, le bouton « ⚠ Mise à jour » apparaît ; il recharge la page depuis le serveur
 // (favoris et réglages conservés). Vérifié à l'ouverture, au retour sur l'app et toutes les 30 minutes.
-const APP_VERSION = 5;
+const APP_VERSION = 6;
 async function checkVersion() {
   try {
     const txt = await (await fetch(`./?check=${Date.now()}`, { cache: "no-store" })).text();
