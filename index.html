@@ -1978,7 +1978,7 @@ function legMinutes(act, dist, dh) {  // sans le rythme ; distances en mètres
 
 const rt = {
   active: false, mode: "edit",   // edit : on trace ; view : analyse, avec le curseur
-  id: null, name: "", dirty: false, panel: "",   // parcours enregistré en cours ; panel : "name" ou "list" quand ils sont ouverts
+  id: null, name: "", dirty: false, late: false, loading: "", panel: "",   // parcours enregistré en cours ; panel : "name" ou "list" quand ils sont ouverts
   tool: "view", follow: "osm", act: "hike", pace: 100, year: 0, day: 0, dep: 540,
   nodes: [], legs: [], pauses: [],
   track: null,   // points du tracé avec altitude : { p: [[lat, lon]…], d, h }
@@ -2043,9 +2043,9 @@ function trimSpurs(pts) {
   }
   return p;
 }
-async function rtFetch(url) {
-  const c = new AbortController(), timer = setTimeout(() => c.abort(), 25000);
-  try { return await fetch(url, { signal: c.signal }); }
+async function rtFetch(url) {  // le délai couvre aussi la lecture de la réponse, qui peut s'interrompre sur un réseau mobile
+  const c = new AbortController(), timer = setTimeout(() => c.abort(), 20000);
+  try { const r = await fetch(url, { signal: c.signal }); return { ok: r.ok, status: r.status, txt: await r.text() }; }
   catch { throw new Error(navigator.onLine === false ? "pas de réseau" : "service de chemins injoignable"); }
   finally { clearTimeout(timer); }
 }
@@ -2054,7 +2054,7 @@ async function rtFetch(url) {
 async function followOsm(via, retry = true) {
   const profile = ACTIVITIES[rt.act].osm, ll = via.map(p => `${p[1].toFixed(6)},${p[0].toFixed(6)}`).join("|");
   const r = await rtFetch(`https://brouter.de/brouter?lonlats=${encodeURIComponent(ll)}&profile=${profile}&alternativeidx=0&format=geojson`);
-  const txt = await r.text();
+  const txt = r.txt;
   let c = null;
   try { c = JSON.parse(txt).features[0].geometry.coordinates; } catch { /* BRouter répond en texte en cas d'erreur */ }
   if (/watchdog|killed|timeout/i.test(txt) && !c) {  // serveur chargé : un seul nouvel essai, après une pause
@@ -2079,7 +2079,8 @@ async function chNetwork(b) {
       + `&geometry=${b.map(v => v.toFixed(6)).join(",")}&tolerance=0&layers=all:ch.swisstopo.swisstlm3d-wanderwege`
       + `&returnGeometry=true&geometryFormat=geojson&sr=4326&limit=200&offset=${page * 200}`);
     if (!r.ok) throw new Error("réseau suisse indisponible");
-    const list = (await r.json()).results || [];
+    let list;
+    try { list = JSON.parse(r.txt).results || []; } catch { throw new Error("réseau suisse indisponible"); }
     for (const f of list) {
       const g = f.geometry || {};
       for (const l of g.type === "LineString" ? [g.coordinates] : g.coordinates || g.paths || []) lines.push(l);
@@ -2320,7 +2321,7 @@ function rtDeleteNode(i) {
 const rtDem = new Map(), dtc = document.createElement("canvas");
 dtc.width = dtc.height = 256;
 const dtx = dtc.getContext("2d", { willReadFrequently: true });
-async function rtLoadDem(p) {
+async function rtLoadDem(p, progress) {
   const need = new Set();
   for (const [z, margin] of [[13, 1], [12, 0]]) {
     const n = 1 << z, seen = new Set();
@@ -2333,9 +2334,12 @@ async function rtLoadDem(p) {
     }
   }
   for (const k of rtDem.keys()) if (!need.has(k)) rtDem.delete(k);
-  let missing = 0;
-  await Promise.all([...need].filter(k => !rtDem.has(k)).map(async k => {
+  let missing = 0, n = 0;
+  const todo = [...need].filter(k => !rtDem.has(k));
+  if (todo.length) progress(0, todo.length);
+  await Promise.all(todo.map(async k => {
     const img = await loadTile(...k.split("/").map(Number));
+    progress(++n, todo.length);
     if (!img) { missing++; return; }
     dtx.drawImage(img, 0, 0);
     const d = dtx.getImageData(0, 0, 256, 256).data, H = new Float32Array(65536);
@@ -2381,20 +2385,32 @@ function rtDate(min) {  // minutes depuis minuit le jour du départ → instant 
   return new Date(wall - o * 60000);
 }
 let rtToken = 0;
+const rtKm = () => rt.legs.reduce((s, l) => s + lineLen(l.pts), 0) / 1000;
 async function rtChanged() {  // le tracé a changé
   const tok = ++rtToken;
+  try { await rtCompute(tok); }
+  catch (e) {
+    console.error(e);
+    if (tok === rtToken) { rt.loading = ""; rt.error = "Le calcul de l'ensoleillement a échoué. Tu peux quand même enregistrer le parcours."; rtUI(); }
+  }
+}
+async function rtCompute(tok) {
   rtSave(); rtDrawNodes(); rtUI();
   const raw = [];
   for (const l of rt.legs) for (const q of l.pts) if (!raw.length || havM(raw[raw.length - 1], q) > 0.5) raw.push(q);
-  if (raw.length < 2) { rt.track = rt.tl = null; rtDraw(); rtUI(); return; }
+  if (raw.length < 2) { rt.loading = ""; rt.track = rt.tl = null; rtDraw(); rtUI(); return; }
   if (!rt.tl) rtDrawPlain(raw);
   const step = Math.max(20, lineLen(raw) / 2500), p = [raw[0]], d = [0];
   for (let i = 1; i < raw.length; i++) {
     const a = raw[i - 1], b = raw[i], n = Math.ceil(havM(a, b) / step), d0 = d[d.length - 1], L0 = havM(a, b);
     for (let k = 1; k <= n; k++) { p.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]); d.push(d0 + L0 * k / n); }
   }
-  const missing = await rtLoadDem(p);
+  const missing = await rtLoadDem(p, (n, all) => {
+    if (tok !== rtToken) return;
+    rt.loading = `Chargement du relief… ${Math.round(n / all * 100)} %`; rtHint();
+  });
   if (tok !== rtToken) return;
+  rt.loading = "";
   rt.missing = missing;
   demKey = "";
   // Altitude lissée sur ±60 m : le relief est en pixels de ~13 m, un sentier à flanc y zigzague
@@ -2446,6 +2462,7 @@ function rtSchedule() {  // seuls l'heure, le rythme, l'activité ou les pauses 
   rtDraw();
   rtCursor(Math.min(Math.max(rt.cur, tl[0].t), t), false);
   rtUI();
+  if (rt.late && !rt.busy) { rt.late = false; if (rt.id && !rt.dirty) rtStore(); }  // enregistré avant la fin des calculs : on complète
   if (rt.fit) { rt.fit = false; if (rt.active && rt.mode === "view") { rtFit(); rtCursor(rt.cur); } }
 }
 
@@ -2699,6 +2716,13 @@ const RT_HINTS = {
   pause: () => rt.tl ? "Touche le parcours à l'endroit de la pause." : "Trace d'abord un parcours.",
 };
 const fmtKm = m => (m / 1000).toFixed(1).replace(".", ",");
+function rtHint() {
+  const tracing = rt.mode === "edit" && (rt.tool === "points" || rt.tool === "draw");
+  const msg = rt.busy ? "Recherche du chemin…" : rt.error || rt.loading || (rt.missing && rt.tl ? "Une partie du relief n'a pas pu être chargée : ensoleillement incomplet." : "")
+    || (rt.nodes.length > 1 && rtKm() < 0.01 ? "Les points sont au même endroit : déplace le dernier." : "") || (tracing && rt.note) || RT_HINTS[rt.tool]();
+  $("rtHint").textContent = msg; $("rtHint").hidden = !msg || !!rt.panel;
+  $("rtHint").classList.toggle("err", !rt.busy && !!rt.error);
+}
 function rtUI() {
   for (const [id, v] of [["rtTools", rt.tool], ["rtFollow", rt.follow]]) for (const b of $(id).children) b.setAttribute("aria-pressed", b.dataset.v === v);
   const edit = rt.mode === "edit", panel = rt.panel, tl = rt.tl, T = rt.track;
@@ -2710,16 +2734,14 @@ function rtUI() {
   $("rtSaved").hidden = panel !== "list"; $("rtNameBox").hidden = panel !== "name";
   $("rtValid").hidden = !!panel || rt.nodes.length < 2 || (!edit && !rt.dirty);
   $("rtValid").textContent = edit ? "Valider le tracé" : "Enregistrer ce parcours";
-  $("rtValid").disabled = !!rt.busy || !tl;
+  $("rtValid").disabled = rtKm() < 0.01;  // points au même endroit ; sinon on peut valider sans attendre les calculs
   $("rtFollowRow").hidden = !tracing;
   $("rtResult").hidden = edit || !!panel || !tl;
   $("rtOptsBox").hidden = edit || !!panel || !tl;
   $("rtPauses").hidden = !edit || !!panel || rt.tool !== "pause" || !tl;
   $("rtUndo").disabled = !rt.undo.length;
   $("rtClear").disabled = !rt.nodes.length;
-  const msg = rt.busy ? "Recherche du chemin…" : rt.error || (rt.missing && tl ? "Une partie du relief n'a pas pu être chargée : ensoleillement incomplet." : "") || (tracing && rt.note) || RT_HINTS[rt.tool]();
-  $("rtHint").textContent = msg; $("rtHint").hidden = !msg || !!panel;
-  $("rtHint").classList.toggle("err", !rt.busy && !!rt.error);
+  rtHint();
   $("rtSum").hidden = !tl || panel === "list";
   if (tl) {
     const sum = { 0: 0, 1: 0, 2: 0, "-1": 0 }, rest = rt.pauses.reduce((s, q) => s + q.min, 0), total = tl[tl.length - 1].t - tl[0].t;
@@ -2780,15 +2802,16 @@ function rtSavedSet(list) {
 function rtStore() {  // crée l'entrée, ou met à jour celle du parcours en cours
   const list = rtSavedAll(), tl = rt.tl, isNew = !list.some(x => x.id === rt.id);
   if (isNew) rt.id = Date.now().toString(36);
-  const e = { id: rt.id, name: rt.name, km: rt.track.d[rt.track.d.length - 1], min: tl[tl.length - 1].t - tl[0].t, tz: state.tz,
+  const e = { id: rt.id, name: rt.name, km: rtKm() * 1000, min: tl ? tl[tl.length - 1].t - tl[0].t : 0, tz: state.tz,
     route: rtSnapshot(), act: rt.act, pace: rt.pace, dep: rt.dep, year: rt.year, day: rt.day };
   const ok = rtSavedSet(isNew ? [e, ...list] : list.map(x => x.id === rt.id ? e : x));
+  rt.late = !tl || !!rt.busy || !!rt.loading;
   if (ok) rt.dirty = false; else if (isNew) rt.id = null;
   rtSave();
   return ok;
 }
 const rtAbandon = () => !rt.dirty || rt.nodes.length < 2 || confirm("Le parcours en cours a des changements non enregistrés. Les abandonner ?");
-function rtReset() { rtStop(); rt.nodes = []; rt.legs = []; rt.pauses = []; rt.id = null; rt.name = ""; rt.error = rt.note = ""; rt.dirty = false; rt.track = rt.tl = null; }
+function rtReset() { rtStop(); rt.nodes = []; rt.legs = []; rt.pauses = []; rt.id = null; rt.name = ""; rt.error = rt.note = ""; rt.dirty = false; rt.late = false; rt.loading = ""; rt.track = rt.tl = null; }
 async function rtLoad(e) {
   if (!rtAbandon()) return;
   rtReset(); rt.undo = [];
@@ -2805,7 +2828,7 @@ function rtShowList() {
   box.replaceChildren(...list.map(e => {
     const row = document.createElement("div"), open = document.createElement("button"), del = document.createElement("button"), sub = document.createElement("span");
     row.className = "rt-saved-row"; open.type = del.type = "button"; open.className = "s-open"; del.className = "icon-btn";
-    open.textContent = e.name; sub.textContent = `${fmtKm(e.km)} km · ${fmtDur(Math.round(e.min))} · ${ACTIVITIES[e.act]?.label || ""}`; open.append(sub);
+    open.textContent = e.name; sub.textContent = `${fmtKm(e.km)} km · ${e.min ? `${fmtDur(Math.round(e.min))} · ` : ""}${ACTIVITIES[e.act]?.label || ""}`; open.append(sub);
     open.onclick = () => rtLoad(e);
     del.textContent = "✕"; del.title = `Supprimer ${e.name}`; del.setAttribute("aria-label", del.title);
     del.onclick = () => {
@@ -2858,7 +2881,7 @@ $("rtClear").onclick = () => {  // ↶ le rend
 $("rtEdit").onclick = () => rtSetMode("edit");
 $("rtList").onclick = () => { if (rt.panel === "list") rtPanel(""); else rtShowList(); };
 $("rtValid").onclick = () => {
-  $("rtName").value = rt.name || (/^-?\d/.test(state.place.name) ? "Parcours" : state.place.name) + ` ${fmtKm(rt.track.d[rt.track.d.length - 1])} km`;
+  $("rtName").value = rt.name || (/^-?\d/.test(state.place.name) ? "Parcours" : state.place.name) + ` ${fmtKm(rtKm() * 1000)} km`;
   rtPanel("name");
 };
 $("rtSkip").onclick = () => rtSetMode("view");
@@ -2910,7 +2933,7 @@ function rtInit() {
 // APP_VERSION est à augmenter à chaque mise en ligne. L'app compare la sienne à celle du index.html en ligne :
 // s'il est plus récent, le bouton « ⚠ Mise à jour » apparaît ; il recharge la page depuis le serveur
 // (favoris et réglages conservés). Vérifié à l'ouverture, au retour sur l'app et toutes les 30 minutes.
-const APP_VERSION = 9;
+const APP_VERSION = 10;
 async function checkVersion() {
   try {
     const txt = await (await fetch(`./?check=${Date.now()}`, { cache: "no-store" })).text();
