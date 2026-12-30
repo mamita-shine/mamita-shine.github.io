@@ -157,6 +157,20 @@ body { position: fixed; inset: 0; background: var(--bg); color: var(--fg); font-
 .rt-opts select, .rt-opts input:not([type=range]) { height: 34px; box-sizing: border-box; min-width: 0; padding: 0 8px; border: 1px solid var(--line);
   border-radius: 8px; background: transparent; color: var(--fg); font: inherit }
 .rt-opts select option { color: #1d2130 }
+#rtTitle { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#rtValid { text-align: center; min-height: 40px }
+#rtOptsBox summary { padding: 6px 0; font-size: 13px; cursor: pointer }
+.rt-name { display: grid; gap: 6px; margin: 0; font-size: 13px }
+.rt-name input { height: 38px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--fg); font: inherit; font-size: 16px }
+.rt-saved-row { display: flex; align-items: center; gap: 6px; border-radius: 8px; background: var(--chip) }
+.rt-saved-row .s-open { flex: 1; min-width: 0; padding: 8px 10px; border: 0; background: transparent; text-align: left; cursor: pointer }
+.rt-saved-row .s-open span { display: block; font-size: 12px; color: var(--muted) }
+.rt-saved-row .icon-btn { height: 38px; min-width: 38px; border: 0 }
+.rt-add, .rt-dot { display: grid; place-items: center }
+.rt-add i { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: rgba(255,255,255,.9); border: 1.5px solid #1d2130; box-sizing: border-box; color: #1d2130; font: 700 14px/1 var(--font-ui) }
+.rt-draw .rt-add { pointer-events: none !important }
+.rt-dot { cursor: grab }
+.rt-dot i { width: 24px; height: 24px; box-sizing: border-box; border-radius: 50%; border: 4px solid #fff; background: #1d2130; box-shadow: 0 1px 6px rgba(0,0,0,.55) }
 .rt-when { display: flex; gap: 6px }
 .rt-when input { flex: 1 }
 #rtPaceText { font-size: 12px; color: var(--muted) }
@@ -388,13 +402,16 @@ input[type=range] { width: 100%; margin: 0; accent-color: var(--sun) }
 
 <!-- Parcours : tracé, réglages et ensoleillement le long du chemin -->
 <aside class="panel" id="rtSheet" hidden aria-label="Parcours">
-  <div class="rt-head"><b>Parcours</b>
+  <div class="rt-head"><b id="rtTitle">Parcours</b>
+    <button type="button" class="dl-btn" id="rtEdit">Modifier</button>
     <button type="button" class="icon-btn" id="rtUndo" title="Annuler la dernière action" aria-label="Annuler la dernière action"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
     <button type="button" class="icon-btn" id="rtClear" title="Effacer le parcours" aria-label="Effacer le parcours"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
+    <button type="button" class="icon-btn" id="rtList" title="Mes parcours" aria-label="Mes parcours"><svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg></button>
     <button type="button" class="icon-btn" id="rtClose" title="Revenir au menu" aria-label="Revenir au menu">✕</button>
   </div>
+  <div id="rtSaved" class="dl-zones" hidden></div>
   <div class="seg rt-seg" id="rtTools" role="group" aria-label="Outil">
-    <button type="button" data-v="view">Carte</button><button type="button" data-v="points">Points</button><button type="button" data-v="draw">Doigt</button><button type="button" data-v="pause">Pause</button>
+    <button type="button" data-v="points">Points</button><button type="button" data-v="draw">Doigt</button><button type="button" data-v="pause">Pause</button><button type="button" data-v="view">Déplacer</button>
   </div>
   <div class="rt-line" id="rtFollowRow"><span>Suivre les chemins</span>
     <div class="seg rt-seg" id="rtFollow" role="group" aria-label="Chemins à suivre">
@@ -409,11 +426,16 @@ input[type=range] { width: 100%; margin: 0; accent-color: var(--sun) }
     <canvas id="rtChart" tabindex="0" role="slider" aria-label="Avancement sur le parcours"></canvas>
   </div>
   <ul id="rtPauses" class="rt-pauses" hidden></ul>
-  <div class="rt-opts" id="rtOpts">
+  <button type="button" class="dl-btn primary" id="rtValid">Valider le tracé</button>
+  <form id="rtNameBox" class="rt-name" hidden>
+    <label for="rtName">Nom du parcours</label><input id="rtName" type="text" maxlength="60" autocomplete="off" enterkeyhint="done">
+    <div class="dl-actions"><button type="button" class="dl-btn" id="rtSkip">Sans enregistrer</button><button type="submit" class="dl-btn primary">Enregistrer</button></div>
+  </form>
+  <details id="rtOptsBox"><summary id="rtOptsText"></summary><div class="rt-opts" id="rtOpts">
     <label for="rtAct">Activité</label><select id="rtAct"></select>
     <label for="rtPace">Rythme</label><div><input type="range" id="rtPace" min="50" max="200" step="5"><div id="rtPaceText"></div></div>
     <span>Départ</span><div class="rt-when"><input type="date" id="rtDate" aria-label="Date de départ"><input type="time" id="rtTime" aria-label="Heure de départ"></div>
-  </div>
+  </div></details>
 </aside>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -1955,7 +1977,9 @@ function legMinutes(act, dist, dh) {  // sans le rythme ; distances en mètres
 }
 
 const rt = {
-  active: false, tool: "view", follow: "osm", act: "hike", pace: 100, year: 0, day: 0, dep: 540,
+  active: false, mode: "edit",   // edit : on trace ; view : analyse, avec le curseur
+  id: null, name: "", dirty: false, panel: "",   // parcours enregistré en cours ; panel : "name" ou "list" quand ils sont ouverts
+  tool: "view", follow: "osm", act: "hike", pace: 100, year: 0, day: 0, dep: 540,
   nodes: [], legs: [], pauses: [],
   track: null,   // points du tracé avec altitude : { p: [[lat, lon]…], d, h }
   tl: null,      // déroulé dans le temps : [{ t, lat, lon, d, h, s }], s = 0 ombre, 1 soleil, 2 nuit, -1 inconnu
@@ -2203,16 +2227,16 @@ function routeLeg(leg) {  // l'un après l'autre : un tronçon part du point rec
 }
 const rtLeg = (a, b, stroke) => ({ a, b, mode: rt.follow, stroke: stroke || null, pts: [] });
 function rtSnapshot() {
-  return JSON.stringify({ nodes: rt.nodes, pauses: rt.pauses.map(({ lat, lon, d, min }) => ({ lat, lon, d, min })),
+  return JSON.stringify({ id: rt.id, name: rt.name, nodes: rt.nodes, pauses: rt.pauses.map(({ lat, lon, d, min }) => ({ lat, lon, d, min })),
     legs: rt.legs.map(l => ({ mode: l.mode, stroke: l.stroke, done: l.done, failed: l.failed, pts: l.pts.map(p => [+p[0].toFixed(5), +p[1].toFixed(5)]) })) });
 }
 function rtRestore(s) {
   const o = JSON.parse(s);
-  rt.nodes = o.nodes; rt.pauses = o.pauses;
+  rt.nodes = o.nodes; rt.pauses = o.pauses; rt.id = o.id || null; rt.name = o.name || "";
   rt.legs = o.legs.map((l, i) => ({ ...l, a: o.nodes[i], b: o.nodes[i + 1] }));
   rt.legs.filter(l => !l.done).forEach(routeLeg);
 }
-function rtRemember() { rt.undo.push(rtSnapshot()); if (rt.undo.length > 40) rt.undo.shift(); rt.error = rt.note = ""; }
+function rtRemember() { rt.undo.push(rtSnapshot()); if (rt.undo.length > 40) rt.undo.shift(); rt.error = rt.note = ""; rt.dirty = true; }
 
 function rtStart(lat, lon) {
   rt.nodes.push({ lat, lon });
@@ -2243,8 +2267,8 @@ function rtAddStroke(line, joinM) {
   rt.nodes.push(b); rt.legs.push(leg);
   routeLeg(leg);
 }
-function rtMoveNode(i, lat, lon) {
-  rtRemember();
+function rtMoveNode(i, lat, lon, remember = true) {
+  if (remember) rtRemember();
   const n = rt.nodes[i], from = [n.lat, n.lon];
   n.lat = lat; n.lon = lon;
   for (const [leg, end] of [[rt.legs[i - 1], true], [rt.legs[i], false]]) {
@@ -2256,6 +2280,28 @@ function rtMoveNode(i, lat, lon) {
     routeLeg(leg);
   }
   if (rt.nodes.length === 1) rtChanged();
+}
+// Point ajouté dans un tronçon, à l'endroit touché : le tracé ne change pas, il est seulement coupé en deux
+function rtInsert(k, i, lat, lon) {
+  rtRemember();
+  const leg = rt.legs[k], n = { lat, lon }, q = [lat, lon];
+  const part = (a, b, pts) => ({ a, b, mode: leg.mode, failed: leg.failed, done: true, pts, stroke: leg.stroke ? pts.map(p => [...p]) : null });
+  rt.legs.splice(k, 1, part(leg.a, n, [...leg.pts.slice(0, i), q]), part(n, leg.b, [q, ...leg.pts.slice(i)]));
+  rt.nodes.splice(k + 1, 0, n);
+}
+// Endroit du tracé le plus proche d'un point de l'écran : { k : tronçon, i : le point s'insère avant pts[i], lat, lon }
+function rtOnLine(c, max) {
+  let best = null, m = max;
+  rt.legs.forEach((leg, k) => {
+    if (!leg.done) return;
+    const px = leg.pts.map(p => map.latLngToContainerPoint(p));
+    for (let i = 1; i < px.length; i++) {
+      const v = px[i].subtract(px[i - 1]), w = c.subtract(px[i - 1]), n = v.x * v.x + v.y * v.y;
+      const u = n ? Math.max(0, Math.min(1, (v.x * w.x + v.y * w.y) / n)) : 0, d = Math.hypot(w.x - v.x * u, w.y - v.y * u);
+      if (d < m) { m = d; const a = leg.pts[i - 1], b = leg.pts[i]; best = { k, i, lat: a[0] + (b[0] - a[0]) * u, lon: a[1] + (b[1] - a[1]) * u }; }
+    }
+  });
+  return best;
 }
 function rtDeleteNode(i) {
   rtRemember();
@@ -2400,6 +2446,7 @@ function rtSchedule() {  // seuls l'heure, le rythme, l'activité ou les pauses 
   rtDraw();
   rtCursor(Math.min(Math.max(rt.cur, tl[0].t), t), false);
   rtUI();
+  if (rt.fit) { rt.fit = false; if (rt.active && rt.mode === "view") { rtFit(); rtCursor(rt.cur); } }
 }
 
 // --- Dessin sur la carte ---
@@ -2423,7 +2470,19 @@ function rtDraw() {
     const s = tl.find(x => x.t >= q.t);
     L.marker([s.lat, s.lon], { interactive: false, icon: L.divIcon({ className: "rt-pause", html: `⏸ ${fmtPause(q.min)}`, iconSize: [0, 0], iconAnchor: [-9, 26] }) }).addTo(rtMarks);
   }
-  rtDot = L.circleMarker([tl[0].lat, tl[0].lon], { pane: "route", radius: 8, color: "#fff", weight: 3, fillColor: "#1d2130", fillOpacity: 1, interactive: false }).addTo(rtMarks);
+  rtDot = null;
+  if (!rt.active || rt.mode !== "view") return;
+  // Le curseur se glisse sur la carte et reste sur le tracé ; sur un aller-retour, il garde le passage le plus proche dans le temps
+  rtDot = L.marker([tl[0].lat, tl[0].lon], { draggable: true, title: "Glisser le long du parcours", zIndexOffset: 500, icon: L.divIcon({ className: "rt-dot", html: "<i></i>", iconSize: [48, 48] }) }).addTo(rtMarks);
+  rtDot.on("dragstart", rtStop);
+  rtDot.on("drag", e => {
+    const c = map.latLngToContainerPoint(e.latlng), ds = rt.tl.map(q => map.latLngToContainerPoint([q.lat, q.lon]).distanceTo(c));
+    const near = ds.reduce((m, v) => Math.min(m, v), Infinity) + 6;
+    let best = null;
+    rt.tl.forEach((q, k) => { if (ds[k] <= near && (!best || Math.abs(q.t - rt.cur) < Math.abs(best.t - rt.cur))) best = q; });
+    rtCursor(best.t, true, false);
+  });
+  rtDot.on("dragend", () => rtCursor(rt.cur));
 }
 function rtDrawNodes() {
   rtNodes.clearLayers();
@@ -2439,7 +2498,20 @@ function rtDrawNodes() {
     m.on("dragend", () => { const ll = m.getLatLng(); rtMoveNode(i, ll.lat, ll.lng); });
     m.on("click", () => rtNodeMenu(i));
   });
+  // « + » au milieu des tronçons assez longs à l'écran : le toucher ajoute un point, le glisser l'ajoute et le déplace
+  if (edit) rt.legs.forEach((leg, k) => {
+    if (!leg.done || leg.pts.length < 2) return;
+    let left = lineLen(leg.pts) / 2, i = 1;
+    while (i < leg.pts.length - 1 && left > havM(leg.pts[i - 1], leg.pts[i])) { left -= havM(leg.pts[i - 1], leg.pts[i]); i++; }
+    const a = leg.pts[i - 1], b = leg.pts[i], u = Math.min(1, left / (havM(a, b) || 1)), lat = a[0] + (b[0] - a[0]) * u, lon = a[1] + (b[1] - a[1]) * u;
+    const c = map.latLngToContainerPoint([lat, lon]);
+    if ([leg.a, leg.b].some(q => map.latLngToContainerPoint([q.lat, q.lon]).distanceTo(c) < 36)) return;
+    const m = L.marker([lat, lon], { draggable: true, title: "Ajouter un point ici", zIndexOffset: -100, icon: L.divIcon({ className: "rt-add", html: "<i>+</i>", iconSize: [34, 34] }) }).addTo(rtNodes);
+    m.on("click", () => { if (!popupAtDown) { rtInsert(k, i, lat, lon); rtChanged(); } });
+    m.on("dragend", () => { const ll = m.getLatLng(); rtInsert(k, i, lat, lon); rtMoveNode(k + 1, ll.lat, ll.lng, false); });
+  });
 }
+map.on("zoomend", () => { if (rt.active && rt.tool === "points") rtDrawNodes(); });
 function rtNodeMenu(i) {
   const q = rt.nodes[i], box = document.createElement("div");
   box.className = "rt-menu";
@@ -2466,12 +2538,17 @@ let popupAtDown = false;
 document.addEventListener("pointerdown", () => { popupAtDown = !!document.querySelector(".leaflet-popup"); }, true);
 function rtTap(ll) {
   if (popupAtDown) return;  // l'appui ferme seulement le menu d'un point
-  if (rt.tool === "points") { rtAddPoint(ll.lat, ll.lng); return; }
+  if (rt.panel) return;
+  if (rt.tool === "points") {
+    const q = rtOnLine(map.latLngToContainerPoint(ll), 16);  // sur le tracé : point intermédiaire ; ailleurs : la suite
+    if (q) { rtInsert(q.k, q.i, q.lat, q.lon); rtChanged(); } else rtAddPoint(ll.lat, ll.lng);
+    return;
+  }
   if (rt.tool === "draw") return;
   const q = rtNearest(ll);
   if (!q) return;
   if (rt.tool === "pause") rtAddPause(q.lat, q.lon, q.d);
-  else rtCursor(q.t);
+  else if (rt.mode === "view") rtCursor(q.t);
 }
 
 // --- Tracé au doigt ---
@@ -2534,7 +2611,7 @@ function rtTap(ll) {
 const fmtClock = t => { const m = Math.round(t), j = Math.floor(m / 1440); return fmtMin(m % 1440) + (j ? ` (+${j} j)` : ""); };
 const fmtPause = m => m < 60 ? `${m} min` : fmtDur(m);
 const SUN_WORD = { 1: ["sun", "soleil"], 0: ["shade", "ombre"], 2: ["night", "nuit"], "-1": ["", "relief manquant"] };
-function rtCursor(t, sync = true) {
+function rtCursor(t, sync = true, pan = true) {
   const tl = rt.tl;
   if (!tl) return;
   rt.cur = t;
@@ -2550,7 +2627,7 @@ function rtCursor(t, sync = true) {
     if (y !== state.year || day !== state.day) setDate(y, day); else requestRender();
     syncTimeInput();
     // la carte suit le curseur quand il sort de la partie visible
-    map.panInside([q.lat, q.lon], { paddingTopLeft: [60, 40], paddingBottomRight: [60, $("rtSheet").offsetHeight + 40], animate: false });
+    if (pan) map.panInside([q.lat, q.lon], { paddingTopLeft: [60, 40], paddingBottomRight: [60, $("rtSheet").offsetHeight + 40], animate: false });
   }
   rtChartDraw();
 }
@@ -2616,25 +2693,34 @@ $("rtPlay").onclick = () => {
 
 // --- Fiche ---
 const RT_HINTS = {
-  view: () => rt.tl ? "" : "Choisis Points ou Doigt pour tracer un parcours.",
-  points: () => rt.nodes.length ? "Touche la carte pour continuer. Glisse un point pour le déplacer, touche-le pour le supprimer ou y revenir." : "Touche la carte pour poser le départ.",
+  view: () => rt.mode === "view" ? (rt.tl ? "" : "Calcul de l'ensoleillement…") : "Déplace et zoome la carte librement.",
+  points: () => rt.nodes.length ? "Touche la carte pour continuer, ou le tracé (ou un +) pour y ajouter un point. Glisse un point pour le déplacer, touche-le pour le supprimer ou y revenir." : "Touche la carte pour poser le départ.",
   draw: () => "Un doigt trace, deux doigts déplacent et zooment la carte. Au bord, elle défile toute seule.",
   pause: () => rt.tl ? "Touche le parcours à l'endroit de la pause." : "Trace d'abord un parcours.",
 };
 const fmtKm = m => (m / 1000).toFixed(1).replace(".", ",");
 function rtUI() {
   for (const [id, v] of [["rtTools", rt.tool], ["rtFollow", rt.follow]]) for (const b of $(id).children) b.setAttribute("aria-pressed", b.dataset.v === v);
-  const tracing = rt.tool === "points" || rt.tool === "draw", tl = rt.tl, T = rt.track;
+  const edit = rt.mode === "edit", panel = rt.panel, tl = rt.tl, T = rt.track;
+  const tracing = edit && !panel && (rt.tool === "points" || rt.tool === "draw");
+  $("rtTitle").textContent = panel === "list" ? "Mes parcours" : rt.name || "Parcours";
+  $("rtEdit").hidden = edit || !!panel;
+  $("rtUndo").hidden = $("rtClear").hidden = !edit || !!panel;
+  $("rtTools").hidden = !edit || !!panel;
+  $("rtSaved").hidden = panel !== "list"; $("rtNameBox").hidden = panel !== "name";
+  $("rtValid").hidden = !!panel || rt.nodes.length < 2 || (!edit && !rt.dirty);
+  $("rtValid").textContent = edit ? "Valider le tracé" : "Enregistrer ce parcours";
+  $("rtValid").disabled = !!rt.busy || !tl;
   $("rtFollowRow").hidden = !tracing;
-  $("rtResult").hidden = tracing || !tl;
-  $("rtOpts").hidden = rt.tool !== "view" || !tl;
-  $("rtPauses").hidden = rt.tool !== "pause" || !tl;
+  $("rtResult").hidden = edit || !!panel || !tl;
+  $("rtOptsBox").hidden = edit || !!panel || !tl;
+  $("rtPauses").hidden = !edit || !!panel || rt.tool !== "pause" || !tl;
   $("rtUndo").disabled = !rt.undo.length;
   $("rtClear").disabled = !rt.nodes.length;
   const msg = rt.busy ? "Recherche du chemin…" : rt.error || (rt.missing && tl ? "Une partie du relief n'a pas pu être chargée : ensoleillement incomplet." : "") || (tracing && rt.note) || RT_HINTS[rt.tool]();
-  $("rtHint").textContent = msg; $("rtHint").hidden = !msg;
+  $("rtHint").textContent = msg; $("rtHint").hidden = !msg || !!panel;
   $("rtHint").classList.toggle("err", !rt.busy && !!rt.error);
-  $("rtSum").hidden = !tl;
+  $("rtSum").hidden = !tl || panel === "list";
   if (tl) {
     const sum = { 0: 0, 1: 0, 2: 0, "-1": 0 }, rest = rt.pauses.reduce((s, q) => s + q.min, 0), total = tl[tl.length - 1].t - tl[0].t;
     for (let i = 1; i < tl.length; i++) sum[tl[i].s] += tl[i].t - tl[i - 1].t;
@@ -2648,6 +2734,7 @@ function rtUI() {
   const k = rt.pace / 100, flat = 60 / legMinutes(rt.act, 1000, 0) * k, climb = 60 * 200 / legMinutes(rt.act, 1000, 200) * k;
   const word = rt.pace < 80 ? "Tranquille" : rt.pace < 95 ? "Modéré" : rt.pace <= 110 ? "Normal" : rt.pace <= 140 ? "Soutenu" : "Rapide";
   $("rtPaceText").textContent = `${word} · ${flat.toFixed(1).replace(".", ",")} km/h à plat, ${Math.round(climb / 10) * 10} m/h en montée`;
+  $("rtOptsText").textContent = `${ACTIVITIES[rt.act].label} · ${word.toLowerCase()} · départ ${new Date(Date.UTC(rt.year, 0, 1 + rt.day)).toLocaleDateString("fr-FR", { day: "numeric", month: "short", timeZone: "UTC" })} à ${fmtMin(rt.dep)}`;
   if (!$("rtPauses").hidden) $("rtPauses").replaceChildren(...rt.pauses.map(q => {
     const li = document.createElement("li"), s = tl.find(x => x.t >= q.t);
     li.innerHTML = `<span class="p-info">${fmtClock(q.t)} · ${Math.round(s.h)} m</span>`;
@@ -2668,10 +2755,77 @@ function rtSetTool(t) {
   b.toggle("rt-draw", on && t === "draw"); b.toggle("rt-points", on && t === "points");
   map.dragging[on && t === "draw" ? "disable" : "enable"]();
   map.doubleClickZoom[on && (t === "draw" || t === "points") ? "disable" : "enable"]();
-  rtDrawNodes(); rtUI();
+  rtDrawNodes(); if (rt.tl) { rtDraw(); rtCursor(rt.cur, false); }
+  rtUI();
+}
+// Deux modes : édition (tracer, corriger, poser des pauses) et analyse (curseur, ombres, départ et rythme)
+function rtSetMode(mode) {
+  rt.mode = mode; rt.panel = "";
+  rtSetTool(mode === "edit" ? "points" : "view");
+  if (mode !== "view") return;
+  if (rt.tl) { rtFit(); rtCursor(rt.cur); } else rt.fit = true;  // cadré dès que le relief est chargé
+}
+function rtFit() {
+  map.fitBounds(L.latLngBounds(rt.tl.map(q => [q.lat, q.lon])), { paddingTopLeft: [50, 60], paddingBottomRight: [50, $("rtSheet").offsetHeight + 30], maxZoom: 16 });
+}
+function rtPanel(p) { rt.panel = p; map.closePopup(); rtStop(); rtSetTool(p ? "view" : rt.mode === "edit" ? "points" : "view"); }
+
+// --- Parcours enregistrés sur l'appareil ---
+const RT_SAVED = "parcours.enregistres.v1";
+const rtSavedAll = () => { try { return JSON.parse(localStorage.getItem(RT_SAVED) || "[]"); } catch { return []; } };
+function rtSavedSet(list) {
+  try { localStorage.setItem(RT_SAVED, JSON.stringify(list)); return true; }
+  catch { return false; }
+}
+function rtStore() {  // crée l'entrée, ou met à jour celle du parcours en cours
+  const list = rtSavedAll(), tl = rt.tl, isNew = !list.some(x => x.id === rt.id);
+  if (isNew) rt.id = Date.now().toString(36);
+  const e = { id: rt.id, name: rt.name, km: rt.track.d[rt.track.d.length - 1], min: tl[tl.length - 1].t - tl[0].t, tz: state.tz,
+    route: rtSnapshot(), act: rt.act, pace: rt.pace, dep: rt.dep, year: rt.year, day: rt.day };
+  const ok = rtSavedSet(isNew ? [e, ...list] : list.map(x => x.id === rt.id ? e : x));
+  if (ok) rt.dirty = false; else if (isNew) rt.id = null;
+  rtSave();
+  return ok;
+}
+const rtAbandon = () => !rt.dirty || rt.nodes.length < 2 || confirm("Le parcours en cours a des changements non enregistrés. Les abandonner ?");
+function rtReset() { rtStop(); rt.nodes = []; rt.legs = []; rt.pauses = []; rt.id = null; rt.name = ""; rt.error = rt.note = ""; rt.dirty = false; rt.track = rt.tl = null; }
+async function rtLoad(e) {
+  if (!rtAbandon()) return;
+  rtReset(); rt.undo = [];
+  Object.assign(rt, { act: ACTIVITIES[e.act] ? e.act : "hike", pace: e.pace, dep: e.dep, year: e.year, day: e.day, cur: e.dep });
+  rtNotPast(); rtOffsets.clear();
+  rtRestore(e.route); rt.id = e.id; rt.name = e.name; rt.panel = ""; rt.mode = "view"; rt.tool = "view";
+  const n = rt.nodes[0];
+  setPlace({ name: `${n.lat.toFixed(3)}, ${n.lon.toFixed(3)}`, region: "", lat: +n.lat.toFixed(4), lon: +n.lon.toFixed(4), tz: e.tz || state.tz }, false);
+  await rtChanged();
+  if (rt.id === e.id && rt.tl && rt.active) rtSetMode("view");
+}
+function rtShowList() {
+  const list = rtSavedAll(), box = $("rtSaved");
+  box.replaceChildren(...list.map(e => {
+    const row = document.createElement("div"), open = document.createElement("button"), del = document.createElement("button"), sub = document.createElement("span");
+    row.className = "rt-saved-row"; open.type = del.type = "button"; open.className = "s-open"; del.className = "icon-btn";
+    open.textContent = e.name; sub.textContent = `${fmtKm(e.km)} km · ${fmtDur(Math.round(e.min))} · ${ACTIVITIES[e.act]?.label || ""}`; open.append(sub);
+    open.onclick = () => rtLoad(e);
+    del.textContent = "✕"; del.title = `Supprimer ${e.name}`; del.setAttribute("aria-label", del.title);
+    del.onclick = () => {
+      if (!confirm(`Supprimer « ${e.name} » de cet appareil ?`)) return;
+      rtSavedSet(rtSavedAll().filter(x => x.id !== e.id));
+      if (rt.id === e.id) { rt.id = null; rt.dirty = true; rtSave(); }
+      rtShowList();
+    };
+    row.append(open, del);
+    return row;
+  }));
+  if (!list.length) box.innerHTML = '<div class="dl-data">Aucun parcours enregistré pour l\'instant.</div>';
+  const add = document.createElement("button");
+  add.type = "button"; add.className = "dl-btn"; add.textContent = "+ Nouveau parcours";
+  add.onclick = () => { if (!rtAbandon()) return; rtReset(); rt.undo = []; rtSetMode("edit"); rtChanged(); };
+  box.append(add);
+  rtPanel("list");
 }
 function rtSave() {
-  try { localStorage.setItem(RT_KEY, JSON.stringify({ route: rtSnapshot(), act: rt.act, pace: rt.pace, dep: rt.dep, year: rt.year, day: rt.day, follow: rt.follow })); }
+  try { localStorage.setItem(RT_KEY, JSON.stringify({ route: rtSnapshot(), act: rt.act, pace: rt.pace, dep: rt.dep, year: rt.year, day: rt.day, follow: rt.follow, dirty: rt.dirty })); }
   catch { /* stockage indisponible */ }
 }
 function rtOpen() {
@@ -2682,15 +2836,11 @@ function rtOpen() {
   document.body.classList.add("route-mode");
   $("rtSheet").hidden = false;
   if (!rt.tl) { rt.year = state.year; rt.day = state.day; }
-  rtSetTool(rt.nodes.length > 1 ? "view" : "points");
-  if (rt.tl) {
-    map.fitBounds(L.latLngBounds(rt.tl.map(q => [q.lat, q.lon])), { paddingTopLeft: [50, 60], paddingBottomRight: [50, $("rtSheet").offsetHeight + 30], maxZoom: 16 });
-    rtCursor(rt.cur);
-  }
+  rtSetMode(rt.nodes.length > 1 ? "view" : "edit");
 }
 function rtClose() {
   rtStop();
-  rt.active = false;
+  rt.active = false; rt.panel = "";
   rtSetTool("view");
   document.body.classList.remove("route-mode");
   $("rtSheet").hidden = true;
@@ -2700,13 +2850,34 @@ mapButton("topleft", "Parcours : tracer et voir l'ensoleillement", ICON_ROUTE, r
 $("rtClose").onclick = rtClose;
 $("rtTools").onclick = e => { const v = e.target.closest("button")?.dataset.v; if (v) rtSetTool(v); };
 $("rtFollow").onclick = e => { const v = e.target.closest("button")?.dataset.v; if (v) { rt.follow = v; rt.error = ""; rtSave(); rtUI(); } };
-$("rtUndo").onclick = () => { map.closePopup(); rt.error = rt.note = ""; if (rt.undo.length) { rtRestore(rt.undo.pop()); rtChanged(); } };
-$("rtClear").onclick = () => { map.closePopup(); rtStop(); rtRemember(); rt.nodes = []; rt.legs = []; rt.pauses = []; rtSetTool("points"); rtChanged(); };  // ↶ le rend
+$("rtUndo").onclick = () => { map.closePopup(); rt.error = rt.note = ""; if (rt.undo.length) { rtRestore(rt.undo.pop()); rt.dirty = true; rtChanged(); } };
+$("rtClear").onclick = () => {  // ↶ le rend
+  map.closePopup(); rtStop(); rtRemember();
+  rt.nodes = []; rt.legs = []; rt.pauses = []; rt.id = null; rt.name = ""; rtSetTool("points"); rtChanged();
+};
+$("rtEdit").onclick = () => rtSetMode("edit");
+$("rtList").onclick = () => { if (rt.panel === "list") rtPanel(""); else rtShowList(); };
+$("rtValid").onclick = () => {
+  $("rtName").value = rt.name || (/^-?\d/.test(state.place.name) ? "Parcours" : state.place.name) + ` ${fmtKm(rt.track.d[rt.track.d.length - 1])} km`;
+  rtPanel("name");
+};
+$("rtSkip").onclick = () => rtSetMode("view");
+$("rtNameBox").onsubmit = e => {
+  e.preventDefault();
+  rt.name = $("rtName").value.trim() || "Parcours";
+  document.activeElement?.blur();
+  const ok = rtStore();
+  rtSetMode("view");
+  if (!ok) { rt.error = "Enregistrement impossible : plus de place sur l'appareil."; rtUI(); }
+};
+// Activité, rythme et départ d'un parcours enregistré : gardés avec lui, sauf si son tracé a des changements en attente
+const rtKeep = () => { if (rt.id && !rt.dirty && rt.tl) rtStore(); };
 $("rtAct").innerHTML = Object.entries(ACTIVITIES).map(([id, a]) => `<option value="${id}">${a.label}</option>`).join("");
-$("rtAct").onchange = e => { rt.act = e.target.value; rtSchedule(); };
+$("rtAct").onchange = e => { rt.act = e.target.value; rtSchedule(); rtKeep(); };
 $("rtPace").oninput = e => { rt.pace = +e.target.value; rtSchedule(); };
+$("rtPace").onchange = rtKeep;
 // À un changement de départ, le curseur garde sa place sur le parcours
-function rtSetDep(dep) { const by = dep - rt.dep; rt.dep = dep; rt.cur += by; rtSchedule(); rtCursor(rt.cur); }
+function rtSetDep(dep) { const by = dep - rt.dep; rt.dep = dep; rt.cur += by; rtSchedule(); rtCursor(rt.cur); rtKeep(); }
 $("rtTime").onchange = e => { const [h, m] = e.target.value.split(":").map(Number); if (Number.isFinite(h) && Number.isFinite(m)) rtSetDep(h * 60 + m); };
 $("rtDate").onchange = e => {
   const [y, m, d] = e.target.value.split("-").map(Number);
@@ -2717,13 +2888,17 @@ $("rtDate").onchange = e => {
 };
 addEventListener("resize", rtChartDraw);
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", rtChartDraw);
+function rtNotPast() {
+  const p = tzParts(Date.now(), state.tz), today = Date.UTC(p.year, p.month - 1, p.day);
+  if (Date.UTC(rt.year, 0, 1 + rt.day) < today) { rt.year = p.year; rt.day = Math.round((today - Date.UTC(p.year, 0, 1)) / 86400000); }
+}
 // Dernier parcours, retrouvé à l'ouverture ; un départ passé est ramené à aujourd'hui
 function rtInit() {
   rt.year = state.year; rt.day = state.day;
   try {
     const s = JSON.parse(localStorage.getItem(RT_KEY) || "null");
     if (!s) return;
-    Object.assign(rt, { act: ACTIVITIES[s.act] ? s.act : "hike", pace: s.pace || 100, dep: s.dep ?? 540, follow: s.follow || "osm" });
+    Object.assign(rt, { act: ACTIVITIES[s.act] ? s.act : "hike", pace: s.pace || 100, dep: s.dep ?? 540, follow: s.follow || "osm", dirty: s.dirty ?? true });
     if (Date.UTC(s.year, 0, 1 + s.day) > Date.UTC(rt.year, 0, 1 + rt.day)) { rt.year = s.year; rt.day = s.day; }
     rt.cur = rt.dep;
     rtRestore(s.route);
@@ -2735,7 +2910,7 @@ function rtInit() {
 // APP_VERSION est à augmenter à chaque mise en ligne. L'app compare la sienne à celle du index.html en ligne :
 // s'il est plus récent, le bouton « ⚠ Mise à jour » apparaît ; il recharge la page depuis le serveur
 // (favoris et réglages conservés). Vérifié à l'ouverture, au retour sur l'app et toutes les 30 minutes.
-const APP_VERSION = 8;
+const APP_VERSION = 9;
 async function checkVersion() {
   try {
     const txt = await (await fetch(`./?check=${Date.now()}`, { cache: "no-store" })).text();
