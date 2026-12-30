@@ -136,6 +136,46 @@ body { position: fixed; inset: 0; background: var(--bg); color: var(--fg); font-
 .dl-zones li { display: grid; gap: 3px; padding: 8px; border-radius: 8px; background: var(--chip) }
 .dl-zones .dl-data { font-size: 12px; color: var(--muted) }
 .dl-zones .dl-actions { justify-content: flex-start }
+/* Parcours : fiche à la place du panneau ; en tracé, elle se réduit pour laisser voir la carte */
+.route-mode #panel, .dl-mode #rtSheet, #rtSheet[hidden], #rtSheet [hidden] { display: none }
+#rtSheet { gap: 8px; max-height: 62dvh; overflow-y: auto; overscroll-behavior: contain }
+.rt-head { display: flex; align-items: center; gap: 6px }
+.rt-head b { flex: 1; font-size: 15px }
+.rt-head .icon-btn, .rt-pauses .icon-btn { height: 34px; min-width: 38px }
+.rt-head .icon-btn:disabled { opacity: .4; cursor: default }
+.rt-seg { display: flex }
+.rt-seg button { flex: 1; min-height: 36px; padding: 5px 4px }
+.rt-line { display: flex; align-items: center; gap: 8px; font-size: 13px }
+.rt-line > .seg { flex: 1 }
+#rtHint { font-size: 12px; color: var(--muted) }
+#rtHint.err { color: #c0392b; font-weight: 600 }
+#rtSum { font-size: 13px; line-height: 1.5 }
+#rtSum b, #rtCur { font-family: var(--font-num); font-weight: 500 }
+#rtCur { flex: 1; font-size: 12px }
+#rtChart { display: block; width: 100%; height: 92px; touch-action: none; cursor: ew-resize; border-radius: 6px }
+.rt-opts { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; align-items: center; font-size: 13px }
+.rt-opts select, .rt-opts input:not([type=range]) { height: 34px; box-sizing: border-box; min-width: 0; padding: 0 8px; border: 1px solid var(--line);
+  border-radius: 8px; background: transparent; color: var(--fg); font: inherit }
+.rt-opts select option { color: #1d2130 }
+.rt-when { display: flex; gap: 6px }
+.rt-when input { flex: 1 }
+#rtPaceText { font-size: 12px; color: var(--muted) }
+.rt-pauses { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px }
+.rt-pauses li { display: flex; align-items: center; gap: 6px }
+.rt-pauses .p-info { flex: 1 }
+.rt-pauses .p-min { min-width: 48px; text-align: center; font-family: var(--font-num) }
+.rt-draw #map { touch-action: none !important; cursor: crosshair }
+.rt-draw .rt-node, .rt-draw .leaflet-popup { pointer-events: none !important }
+.rt-points #map { cursor: crosshair }
+.rt-node { display: grid; place-items: center }
+.rt-node i { width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 3px solid #1d2130; box-sizing: border-box; box-shadow: 0 1px 3px rgba(0,0,0,.4) }
+.rt-node.start i, .rt-node.end i { width: 18px; height: 18px; border-color: #fff; background: #1e8e4e }
+.rt-node.end i { background: #c0392b }
+.rt-pause { display: grid; place-items: center; width: max-content !important; height: auto !important; transform-origin: 0 0; padding: 1px 6px; border-radius: 99px; background: #fff; color: #1d2130;
+  font: 600 11px var(--font-ui); border: 2px solid #1d2130; white-space: nowrap }
+.rt-menu { display: grid; gap: 6px }
+.rt-menu .dl-btn { color: #1d2130; border-color: #c9ccd6; min-height: 36px }
+.rt-menu .dl-btn.danger { color: #c0392b }
 /* Bouton « nouvelle version », en haut au centre, visible seulement quand le site en ligne est plus récent */
 .update-btn {
   position: fixed; z-index: 1003; top: calc(10px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%);
@@ -344,6 +384,36 @@ input[type=range] { width: 100%; margin: 0; accent-color: var(--sun) }
   <div class="dl-head"><b>Cartes téléchargées</b><span class="dl-hint" id="dlStorage"></span></div>
   <ul id="dlZones" class="dl-zones"></ul>
   <div class="dl-actions"><button type="button" class="dl-btn" id="dlListClose">Fermer</button></div>
+</aside>
+
+<!-- Parcours : tracé, réglages et ensoleillement le long du chemin -->
+<aside class="panel" id="rtSheet" hidden aria-label="Parcours">
+  <div class="rt-head"><b>Parcours</b>
+    <button type="button" class="icon-btn" id="rtUndo" title="Annuler la dernière action" aria-label="Annuler la dernière action"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+    <button type="button" class="icon-btn" id="rtClear" title="Effacer le parcours" aria-label="Effacer le parcours"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
+    <button type="button" class="icon-btn" id="rtClose" title="Revenir au menu" aria-label="Revenir au menu">✕</button>
+  </div>
+  <div class="seg rt-seg" id="rtTools" role="group" aria-label="Outil">
+    <button type="button" data-v="view">Carte</button><button type="button" data-v="points">Points</button><button type="button" data-v="draw">Doigt</button><button type="button" data-v="pause">Pause</button>
+  </div>
+  <div class="rt-line" id="rtFollowRow"><span>Suivre les chemins</span>
+    <div class="seg rt-seg" id="rtFollow" role="group" aria-label="Chemins à suivre">
+      <button type="button" data-v="free">Non</button><button type="button" data-v="osm">OSM</button><button type="button" data-v="ch">Suisse</button>
+    </div>
+  </div>
+  <div id="rtHint" role="status"></div>
+  <div id="rtSum" hidden></div>
+  <div id="rtResult" hidden>
+    <div class="rt-line"><span id="rtCur"></span>
+      <button type="button" class="play" id="rtPlay" aria-pressed="false" title="Suivre le parcours en accéléré" aria-label="Suivre le parcours en accéléré"><svg class="i-play" viewBox="0 0 10 10"><path d="M2 1l7 4-7 4z"/></svg><svg class="i-pause" viewBox="0 0 10 10"><path d="M2 1h2.2v8H2zM5.8 1H8v8H5.8z"/></svg></button></div>
+    <canvas id="rtChart" tabindex="0" role="slider" aria-label="Avancement sur le parcours"></canvas>
+  </div>
+  <ul id="rtPauses" class="rt-pauses" hidden></ul>
+  <div class="rt-opts" id="rtOpts">
+    <label for="rtAct">Activité</label><select id="rtAct"></select>
+    <label for="rtPace">Rythme</label><div><input type="range" id="rtPace" min="50" max="200" step="5"><div id="rtPaceText"></div></div>
+    <span>Départ</span><div class="rt-when"><input type="date" id="rtDate" aria-label="Date de départ"><input type="time" id="rtTime" aria-label="Heure de départ"></div>
+  </div>
 </aside>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -1223,7 +1293,10 @@ async function pickPoint(lat, lon, fly) {
 // (ni quand l'appui sert à quitter le champ de recherche détaché)
 let typingAtDown = false;
 document.addEventListener("pointerdown", () => { typingAtDown = $("panel").classList.contains("typing"); }, true);
-map.on("click", e => { if (!typingAtDown && !document.body.classList.contains("dl-mode")) pickPoint(e.latlng.lat, e.latlng.lng, false); });
+map.on("click", e => {
+  if (typingAtDown || document.body.classList.contains("dl-mode")) return;
+  if (rt.active) rtTap(e.latlng); else pickPoint(e.latlng.lat, e.latlng.lng, false);
+});
 
 $("btnGps").onclick = () => {
   if (!navigator.geolocation) { setStatus("Géolocalisation indisponible"); return; }
@@ -1270,7 +1343,7 @@ const favLayer = L.layerGroup().addTo(map);
 function renderFavMarkers() {
   favLayer.clearLayers();
   state.favs.forEach(f => {
-    const go = e => { L.DomEvent.stop(e); setPlace({ ...f }, true); };
+    const go = e => { L.DomEvent.stop(e); if (rt.active) rtTap(L.latLng(f.lat, f.lon)); else setPlace({ ...f }, true); };
     L.circleMarker([f.lat, f.lon], { radius: 7, color: "#fff", weight: 2, fillColor: "#1d2130", fillOpacity: 1, interactive: false })
       .bindTooltip(f.name, { permanent: true, direction: "auto", offset: [2, 0], className: "fav-label", interactive: true })
       .on("tooltipopen", e => e.tooltip.getElement().addEventListener("click", go))
@@ -1851,11 +1924,818 @@ async function deleteZone(zone, zones) {
 $("btnDlList").onclick = openZoneList;
 $("dlListClose").onclick = closeZoneList;
 
+// ---------- Parcours ----------
+// Un parcours = des points (nodes) reliés par des tronçons (legs). Un tronçon est libre, ou suit les chemins :
+// - « osm » : itinéraire calculé par BRouter sur les données OpenStreetMap (monde entier) ;
+// - « ch » : réseau suisse de chemins de randonnée (swissTLM3D, le réseau des itinéraires SuisseMobile), dont on
+//   demande les lignes autour du tronçon à swisstopo ; le plus court chemin est cherché ici.
+// Pour chaque endroit du tracé, on calcule l'heure de passage, puis si le soleil y est caché à cette heure-là.
+const ICON_ROUTE = '<svg viewBox="0 0 24 24"><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M8.5 19H16a3.5 3.5 0 0 0 0-7H8a3.5 3.5 0 0 1 0-7h7.5"/></svg>';
+const RT_KEY = "parcours.v1";
+// flat / fall : vitesse à plat et en descente (km/h) ; up / down : dénivelé par heure (m/h). La randonnée
+// prend la formule des temps de marche de Suisse Rando (min/km selon la pente).
+const ACTIVITIES = {
+  hike: { label: "Randonnée", osm: "hiking-mountain" },
+  trail: { label: "Trail", osm: "hiking-mountain", flat: 9, fall: 10, up: 700, down: 1400 },
+  snowshoe: { label: "Raquettes", osm: "hiking-mountain", flat: 3, fall: 3.5, up: 300, down: 500 },
+  skitour: { label: "Ski de randonnée", osm: "hiking-mountain", flat: 4, fall: 12, up: 400, down: 1500 },
+  mtb: { label: "VTT", osm: "mtb", flat: 14, fall: 18, up: 500, down: 1200 },
+  bike: { label: "Vélo", osm: "trekking", flat: 20, fall: 32, up: 700, down: 2000 },
+};
+const WALK = [14.271, 3.6991, 2.5922, -1.4384, 0.32105, 0.81542, -0.090261, -0.20757, 0.010192, 0.028588, -0.00057466, -0.0021842, 1.5176e-5, 8.6894e-5, -1.3584e-7, -1.4026e-6];
+function legMinutes(act, dist, dh) {  // sans le rythme ; distances en mètres
+  if (!(dist > 0)) return 0;
+  const a = ACTIVITIES[act];
+  if (!a.flat) {
+    const s = dh / dist * 10;  // valable jusqu'à ±40 % de pente, linéaire au-delà
+    return dist / 1000 * (Math.abs(s) <= 4 ? WALK.reduceRight((acc, c) => acc * s + c, 0) : s > 0 ? 17 * s : -9 * s);
+  }
+  const th = dist / 1000 / (dh / dist < -0.04 ? a.fall : a.flat) * 60, tv = Math.abs(dh) / (dh > 0 ? a.up : a.down) * 60;
+  return Math.max(th, tv) + Math.min(th, tv) / 2;
+}
+
+const rt = {
+  active: false, tool: "view", follow: "osm", act: "hike", pace: 100, year: 0, day: 0, dep: 540,
+  nodes: [], legs: [], pauses: [],
+  track: null,   // points du tracé avec altitude : { p: [[lat, lon]…], d, h }
+  tl: null,      // déroulé dans le temps : [{ t, lat, lon, d, h, s }], s = 0 ombre, 1 soleil, 2 nuit, -1 inconnu
+  cur: 0, undo: [], error: "", note: "", busy: 0,
+};
+const havM = (a, b) => {  // distance (m) entre deux [lat, lon] proches
+  const y = (b[0] - a[0]) * 111195, x = (b[1] - a[1]) * 111195 * Math.cos((a[0] + b[0]) / 2 * rad);
+  return Math.hypot(x, y);
+};
+const lineLen = p => { let s = 0; for (let i = 1; i < p.length; i++) s += havM(p[i - 1], p[i]); return s; };
+// Distance (m) d'un point à une ligne
+function distToLine(q, line) {
+  const kx = 111195 * Math.cos(q[0] * rad), ky = 111195;
+  let best = line.length === 1 ? havM(q, line[0]) : Infinity;
+  for (let i = 1; i < line.length; i++) {
+    const ax = (line[i - 1][1] - q[1]) * kx, ay = (line[i - 1][0] - q[0]) * ky;
+    const vx = (line[i][1] - q[1]) * kx - ax, vy = (line[i][0] - q[0]) * ky - ay, n = vx * vx + vy * vy;
+    const u = n ? Math.max(0, Math.min(1, -(ax * vx + ay * vy) / n)) : 0;
+    best = Math.min(best, Math.hypot(ax + u * vx, ay + u * vy));
+  }
+  return best;
+}
+function simplify(pts, tol) {  // Douglas-Peucker, tolérance en mètres
+  if (pts.length < 3) return pts;
+  const keep = new Uint8Array(pts.length), stack = [[0, pts.length - 1]];
+  keep[0] = keep[pts.length - 1] = 1;
+  while (stack.length) {
+    const [a, b] = stack.pop();
+    let k = -1, m = tol;
+    for (let i = a + 1; i < b; i++) { const d = distToLine(pts[i], [pts[a], pts[b]]); if (d > m) { m = d; k = i; } }
+    if (k > 0) { keep[k] = 1; stack.push([a, k], [k, b]); }
+  }
+  return pts.filter((_, i) => keep[i]);
+}
+// Points de passage régulièrement espacés sur un trait au doigt, pour le recaler sur les chemins
+function viaPoints(line, gap) {
+  const out = [line[0]];
+  let acc = 0;
+  for (let i = 1; i < line.length; i++) {
+    let a = line[i - 1], d = havM(a, line[i]);
+    while (acc + d >= gap) {
+      const u = (gap - acc) / d;
+      a = [a[0] + (line[i][0] - a[0]) * u, a[1] + (line[i][1] - a[1]) * u];
+      out.push(a); d = havM(a, line[i]); acc = 0;
+    }
+    acc += d;
+  }
+  const end = line[line.length - 1];
+  if (out.length > 1 && havM(out[out.length - 1], end) < gap / 2) out.pop();
+  out.push(end);
+  return out;
+}
+// Un point de passage posé à côté du bon chemin crée un petit aller-retour : on retire ceux de moins de 150 m
+function trimSpurs(pts) {
+  const same = (a, b) => havM(a, b) < 1.5;
+  let p = pts.filter((q, i) => !i || !same(q, pts[i - 1]));
+  for (let i = 1; i < p.length - 1; i++) {
+    let k = 0, len = 0;
+    while (i - k - 1 >= 0 && i + k + 1 < p.length && same(p[i - k - 1], p[i + k + 1])) { len += havM(p[i - k], p[i - k - 1]); k++; }
+    if (k && len < 150) { p.splice(i - k + 1, 2 * k); i = Math.max(0, i - k - 1); }
+  }
+  return p;
+}
+async function rtFetch(url) {
+  const c = new AbortController(), timer = setTimeout(() => c.abort(), 25000);
+  try { return await fetch(url, { signal: c.signal }); }
+  catch { throw new Error(navigator.onLine === false ? "pas de réseau" : "service de chemins injoignable"); }
+  finally { clearTimeout(timer); }
+}
+
+// --- Chemins OpenStreetMap (BRouter) ---
+async function followOsm(via, retry = true) {
+  const profile = ACTIVITIES[rt.act].osm, ll = via.map(p => `${p[1].toFixed(6)},${p[0].toFixed(6)}`).join("|");
+  const r = await rtFetch(`https://brouter.de/brouter?lonlats=${encodeURIComponent(ll)}&profile=${profile}&alternativeidx=0&format=geojson`);
+  const txt = await r.text();
+  let c = null;
+  try { c = JSON.parse(txt).features[0].geometry.coordinates; } catch { /* BRouter répond en texte en cas d'erreur */ }
+  if (/watchdog|killed|timeout/i.test(txt) && !c) {  // serveur chargé : un seul nouvel essai, après une pause
+    if (!retry) throw new Error("service OSM surchargé, annule (↶) et réessaie dans un instant");
+    await new Promise(res => setTimeout(res, 2500));
+    return followOsm(via, false);
+  }
+  if (!r.ok || !c?.length) throw new Error(/not mapped/.test(txt) ? "pas de chemin OSM assez proche" : r.status === 429 ? "trop de demandes, réessaie dans un instant" : "aucun chemin OSM trouvé");
+  return c.map(([lon, lat]) => [lat, lon]);
+}
+
+// --- Chemins suisses (swisstopo) ---
+const CH_MAX = 10000, CH_PAGES = 8, chNets = [];
+// Lignes du réseau dans un rectangle [ouest, sud, est, nord], transformées en graphe ; gardées pour les tronçons voisins
+async function chNetwork(b) {
+  const hit = chNets.find(n => n.b[0] <= b[0] && n.b[1] <= b[1] && n.b[2] >= b[2] && n.b[3] >= b[3]);
+  if (hit) return hit;
+  const lines = [];
+  for (let page = 0; ; page++) {
+    if (page === CH_PAGES) throw new Error("trop de chemins ici, rapproche les points");
+    const r = await rtFetch("https://api3.geo.admin.ch/rest/services/ech/MapServer/identify?geometryType=esriGeometryEnvelope"
+      + `&geometry=${b.map(v => v.toFixed(6)).join(",")}&tolerance=0&layers=all:ch.swisstopo.swisstlm3d-wanderwege`
+      + `&returnGeometry=true&geometryFormat=geojson&sr=4326&limit=200&offset=${page * 200}`);
+    if (!r.ok) throw new Error("réseau suisse indisponible");
+    const list = (await r.json()).results || [];
+    for (const f of list) {
+      const g = f.geometry || {};
+      for (const l of g.type === "LineString" ? [g.coordinates] : g.coordinates || g.paths || []) lines.push(l);
+    }
+    if (list.length < 200) break;
+  }
+  const net = { b, ...buildGraph(lines) };
+  chNets.unshift(net); chNets.length = Math.min(chNets.length, 6);
+  return net;
+}
+// Graphe : un sommet au moins tous les 12 m. Deux lignes se rejoignent quand elles partagent un sommet ; une
+// extrémité isolée est reliée au sommet le plus proche, à 8 m au plus
+function buildGraph(lines) {
+  const P = [], adj = [], index = new Map(), cells = new Map();
+  const cell = p => [Math.floor(p[0] / 1e-4), Math.floor(p[1] / 1.5e-4)];
+  const node = p => {
+    const key = `${Math.round(p[0] * 1e5)},${Math.round(p[1] * 1e5)}`;
+    let i = index.get(key);
+    if (i === undefined) {
+      i = P.length; index.set(key, i); P.push(p); adj.push([]);
+      const c = cell(p).join(); cells.has(c) ? cells.get(c).push(i) : cells.set(c, [i]);
+    }
+    return i;
+  };
+  const link = (a, b) => { if (a !== b && !adj[a].includes(b)) { adj[a].push(b); adj[b].push(a); } };
+  for (const l of lines) {
+    let prev = -1, pp = null;
+    for (const [lon, lat] of l) {
+      const p = [lat, lon];
+      if (prev >= 0) {
+        const n = Math.ceil(havM(pp, p) / 12);
+        for (let k = 1; k < n; k++) { const m = node([pp[0] + (lat - pp[0]) * k / n, pp[1] + (lon - pp[1]) * k / n]); link(prev, m); prev = m; }
+      }
+      const i = node(p);
+      if (prev >= 0) link(prev, i);
+      prev = i; pp = p;
+    }
+  }
+  for (let i = 0; i < P.length; i++) if (adj[i].length === 1) {
+    const [cy, cx] = cell(P[i]);
+    let best = -1, m = 8;
+    for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) for (const j of cells.get(`${y},${x}`) || []) {
+      if (j === i || j === adj[i][0]) continue;
+      const d = havM(P[i], P[j]);
+      if (d < m) { m = d; best = j; }
+    }
+    if (best >= 0) link(i, best);
+  }
+  return { P, adj };
+}
+// Plus court chemin (Dijkstra) ; avec un trait au doigt, s'écarter du trait coûte plus cher
+function shortestPath({ P, adj }, from, to, stroke) {
+  const cost = new Float64Array(P.length).fill(Infinity), prev = new Int32Array(P.length).fill(-1), heap = [[0, from]];
+  const off = stroke && new Float32Array(P.length).fill(-1);
+  const extra = i => { if (!stroke) return 1; if (off[i] < 0) off[i] = 1 + Math.min(10, distToLine(P[i], stroke) / 25); return off[i]; };
+  const push = v => { let i = heap.push(v) - 1; while (i) { const q = (i - 1) >> 1; if (heap[q][0] <= heap[i][0]) break; [heap[q], heap[i]] = [heap[i], heap[q]]; i = q; } };
+  const pop = () => {
+    const top = heap[0], last = heap.pop();
+    if (heap.length) {
+      heap[0] = last;
+      for (let i = 0; ;) {
+        let c = 2 * i + 1;
+        if (c >= heap.length) break;
+        if (c + 1 < heap.length && heap[c + 1][0] < heap[c][0]) c++;
+        if (heap[i][0] <= heap[c][0]) break;
+        [heap[c], heap[i]] = [heap[i], heap[c]]; i = c;
+      }
+    }
+    return top;
+  };
+  cost[from] = 0;
+  while (heap.length) {
+    const [c, i] = pop();
+    if (i === to) break;
+    if (c > cost[i]) continue;
+    for (const j of adj[i]) {
+      const n = c + havM(P[i], P[j]) * extra(j);
+      if (n < cost[j]) { cost[j] = n; prev[j] = i; push([n, j]); }
+    }
+  }
+  if (cost[to] === Infinity) return null;
+  const out = [];
+  for (let i = to; i >= 0; i = prev[i]) out.push(P[i]);
+  return out.reverse();
+}
+async function followCh(via, stroke) {
+  const lats = (stroke || via).map(p => p[0]), lons = (stroke || via).map(p => p[1]);
+  const box = [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)];
+  if (box[0] > 10.6 || box[2] < 5.8 || box[1] > 47.9 || box[3] < 45.7) throw new Error("hors de Suisse, choisis « OSM »");
+  const span = havM([box[1], box[0]], [box[3], box[2]]);
+  if (span > CH_MAX) throw new Error("points trop éloignés (10 km au plus), ajoute un point entre deux");
+  // second essai plus large si le chemin sort du premier rectangle
+  for (const margin of [Math.max(500, span * 0.3), Math.max(1500, span * 0.8)]) {
+    const dy = margin / 111195, dx = dy / Math.cos(box[1] * rad);
+    const net = await chNetwork([box[0] - dx, box[1] - dy, box[2] + dx, box[3] + dy]);
+    const near = via.map(q => { let k = -1, m = 300; net.P.forEach((p, i) => { const d = havM(p, q); if (d < m) { m = d; k = i; } }); return k; });
+    if (near[0] < 0 || near[near.length - 1] < 0) throw new Error("aucun chemin suisse à moins de 300 m");
+    const stops = near.filter(i => i >= 0), out = [];
+    let ok = true;
+    for (let i = 1; i < stops.length && ok; i++) {
+      const p = shortestPath(net, stops[i - 1], stops[i], stroke);
+      if (p) out.push(...p); else ok = false;
+    }
+    if (ok) return out;
+  }
+  throw new Error("ces chemins suisses ne se rejoignent pas");
+}
+
+// --- Tronçons ---
+let rtQueue = Promise.resolve();
+const rtFree = leg => { leg.pts = leg.stroke ? [...leg.stroke] : [[leg.a.lat, leg.a.lon], [leg.b.lat, leg.b.lon]]; };
+function routeLeg(leg) {  // l'un après l'autre : un tronçon part du point recalé du précédent
+  rtFree(leg);
+  leg.failed = false;
+  leg.done = leg.mode === "free";
+  const ver = leg.ver = (leg.ver || 0) + 1, stale = () => !rt.legs.includes(leg) || leg.ver !== ver;
+  if (leg.done) { rtChanged(); return; }
+  rt.busy++; rtChanged();
+  rtQueue = rtQueue.then(async () => {
+    if (stale()) return;
+    const a = [leg.a.lat, leg.a.lon], b = [leg.b.lat, leg.b.lon];
+    const via = leg.stroke ? viaPoints([a, ...leg.stroke.slice(1, -1), b], Math.max(leg.mode === "ch" ? 400 : 800, lineLen(leg.stroke) / 25)) : [a, b];
+    try {
+      const pts = trimSpurs(await (leg.mode === "ch" ? followCh(via, leg.stroke) : followOsm(via)));
+      if (stale()) return;
+      if (pts.length < 2) throw new Error("points trop proches");
+      const gap = Math.max(havM(a, pts[0]), havM(b, pts[pts.length - 1]));
+      if (gap > 1000) throw new Error("aucun chemin à moins de 1 km");
+      // Point posé près du chemin : il s'y recale. Plus loin (sommet, cabane…) : on y va tout droit
+      const first = rt.legs[0] === leg;
+      if (first && havM(a, pts[0]) < 80) [leg.a.lat, leg.a.lon] = pts[0]; else if (havM(a, pts[0]) > 2) pts.unshift(a);
+      const e = pts[pts.length - 1];
+      if (havM(b, e) < 80) [leg.b.lat, leg.b.lon] = e; else pts.push(b);
+      leg.pts = pts;
+      rt.error = "";
+      rt.note = gap > 80 ? `Point à ${Math.round(gap / 10) * 10} m du chemin : ce bout est tracé tout droit.` : "";
+      map.attributionControl.addAttribution(leg.mode === "ch" ? "Chemins : © swisstopo" : "Parcours : BRouter, © OpenStreetMap");
+    } catch (err) {
+      if (stale()) return;
+      leg.failed = true;
+      rt.error = `Ligne droite à la place : ${err.message}.`;
+    }
+    leg.done = true;
+  }).catch(e => console.error(e)).finally(() => { rt.busy--; rtChanged(); });
+}
+const rtLeg = (a, b, stroke) => ({ a, b, mode: rt.follow, stroke: stroke || null, pts: [] });
+function rtSnapshot() {
+  return JSON.stringify({ nodes: rt.nodes, pauses: rt.pauses.map(({ lat, lon, d, min }) => ({ lat, lon, d, min })),
+    legs: rt.legs.map(l => ({ mode: l.mode, stroke: l.stroke, done: l.done, failed: l.failed, pts: l.pts.map(p => [+p[0].toFixed(5), +p[1].toFixed(5)]) })) });
+}
+function rtRestore(s) {
+  const o = JSON.parse(s);
+  rt.nodes = o.nodes; rt.pauses = o.pauses;
+  rt.legs = o.legs.map((l, i) => ({ ...l, a: o.nodes[i], b: o.nodes[i + 1] }));
+  rt.legs.filter(l => !l.done).forEach(routeLeg);
+}
+function rtRemember() { rt.undo.push(rtSnapshot()); if (rt.undo.length > 40) rt.undo.shift(); rt.error = rt.note = ""; }
+
+function rtStart(lat, lon) {
+  rt.nodes.push({ lat, lon });
+  // le départ devient le lieu suivi : il donne le fuseau horaire des heures de passage
+  pickPoint(lat, lon, false).then(() => { rtOffsets.clear(); rtSchedule(); });
+}
+function rtAddPoint(lat, lon) {
+  rtRemember();
+  if (!rt.nodes.length) { rtStart(lat, lon); rtChanged(); return; }
+  const a = rt.nodes[rt.nodes.length - 1], b = { lat, lon };
+  rt.nodes.push(b);
+  const leg = rtLeg(a, b);
+  rt.legs.push(leg);
+  routeLeg(leg);
+}
+// Trait au doigt : il prolonge le parcours. S'il commence loin de l'arrivée, un tronçon fait la liaison
+function rtAddStroke(line, joinM) {
+  rtRemember();
+  const s = line[0], e = line[line.length - 1];
+  if (!rt.nodes.length) rtStart(s[0], s[1]);
+  let a = rt.nodes[rt.nodes.length - 1];
+  if (havM([a.lat, a.lon], s) > joinM) {
+    const m = { lat: s[0], lon: s[1] }, link = rtLeg(a, m);
+    rt.nodes.push(m); rt.legs.push(link); routeLeg(link);
+    a = m;
+  } else line = [[a.lat, a.lon], ...line.slice(1)];
+  const b = { lat: e[0], lon: e[1] }, leg = rtLeg(a, b, line);
+  rt.nodes.push(b); rt.legs.push(leg);
+  routeLeg(leg);
+}
+function rtMoveNode(i, lat, lon) {
+  rtRemember();
+  const n = rt.nodes[i], from = [n.lat, n.lon];
+  n.lat = lat; n.lon = lon;
+  for (const [leg, end] of [[rt.legs[i - 1], true], [rt.legs[i], false]]) {
+    if (!leg) continue;
+    if (leg.stroke) {  // le trait se déforme progressivement jusqu'au point déplacé
+      const last = leg.stroke.length - 1;
+      leg.stroke = leg.stroke.map((p, k) => { const u = end ? k / last : 1 - k / last; return [p[0] + (lat - from[0]) * u, p[1] + (lon - from[1]) * u]; });
+    }
+    routeLeg(leg);
+  }
+  if (rt.nodes.length === 1) rtChanged();
+}
+function rtDeleteNode(i) {
+  rtRemember();
+  const before = rt.legs[i - 1], after = rt.legs[i];
+  rt.nodes.splice(i, 1);
+  if (before && after) {
+    const leg = { ...rtLeg(before.a, after.b), mode: before.mode };
+    rt.legs.splice(i - 1, 2, leg);
+    routeLeg(leg);
+  } else { rt.legs.splice(before ? i - 1 : 0, 1); rtChanged(); }
+  if (rt.nodes.length < 2) rt.pauses = [];
+}
+
+// --- Relief autour du tracé ---
+// Zoom 13 près du tracé, zoom 12 plus loin (jusqu'à la portée des ombres) : bien moins à charger que tout au zoom 13
+const rtDem = new Map(), dtc = document.createElement("canvas");
+dtc.width = dtc.height = 256;
+const dtx = dtc.getContext("2d", { willReadFrequently: true });
+async function rtLoadDem(p) {
+  const need = new Set();
+  for (const [z, margin] of [[13, 1], [12, 0]]) {
+    const n = 1 << z, seen = new Set();
+    for (const [lat, lon] of p) {
+      const q = map.project([lat, lon], z), x = Math.floor(q.x / 256), y = Math.floor(q.y / 256);
+      if (seen.has(`${x},${y}`)) continue;
+      seen.add(`${x},${y}`);
+      const m = margin || Math.ceil(REACH / (EARTH * Math.cos(lat * rad) / n));
+      for (let j = y - m; j <= y + m; j++) for (let i = x - m; i <= x + m; i++) if (j >= 0 && j < n) need.add(`${z}/${i}/${j}`);
+    }
+  }
+  for (const k of rtDem.keys()) if (!need.has(k)) rtDem.delete(k);
+  let missing = 0;
+  await Promise.all([...need].filter(k => !rtDem.has(k)).map(async k => {
+    const img = await loadTile(...k.split("/").map(Number));
+    if (!img) { missing++; return; }
+    dtx.drawImage(img, 0, 0);
+    const d = dtx.getImageData(0, 0, 256, 256).data, H = new Float32Array(65536);
+    for (let i = 0, q = 0; i < 65536; i++, q += 4) H[i] = d[q] * 256 + d[q + 1] + d[q + 2] / 256 - 32768;
+    rtDem.set(k, H);
+  }));
+  return missing;
+}
+let demKey = "", demTile = null;
+function demAt(z, x, y) {  // altitude au pixel (x, y) du niveau z, NaN si la tuile manque
+  const k = `${z}/${Math.floor(x / 256)}/${Math.floor(y / 256)}`;
+  if (k !== demKey) { demKey = k; demTile = rtDem.get(k); }
+  return demTile ? demTile[(((y % 256) + 256) % 256) * 256 + ((x % 256) + 256) % 256] : NaN;
+}
+// Même test que shadedAt, sur ces tuiles
+function sunlitAt(lat, lon, sun) {
+  if (sun.alt <= 0) return 2;
+  const q = map.project([lat, lon], 13), ix = Math.floor(q.x), iy = Math.floor(q.y), h0 = demAt(13, ix, iy);
+  if (Number.isNaN(h0)) return -1;
+  const px = EARTH * Math.cos(lat * rad) / (256 * 8192), ca = Math.cos(sun.alt), or0 = v => Number.isNaN(v) ? h0 : v;
+  const nx = (or0(demAt(13, ix - 1, iy)) - or0(demAt(13, ix + 1, iy))) / (2 * px), ny = (or0(demAt(13, ix, iy + 1)) - or0(demAt(13, ix, iy - 1))) / (2 * px);
+  if (nx * ca * Math.sin(sun.az) + ny * ca * Math.cos(sun.az) + Math.sin(sun.alt) <= 0) return 0;
+  const dx = Math.sin(sun.az), dy = -Math.cos(sun.az), tanA = Math.tan(sun.alt);
+  let t = 0, stp = 1;
+  while (t * px < REACH * 1.2) {
+    t += stp;
+    const x = Math.round(ix + dx * t), y = Math.round(iy + dy * t), ray = h0 + t * px * tanA;
+    if (ray > 8900) break;
+    let h = demAt(13, x, y);
+    if (Number.isNaN(h)) h = demAt(12, x >> 1, y >> 1);
+    if (h > ray + 1) return 0;
+    stp = 1 + t * 0.02;
+  }
+  return 1;
+}
+
+// --- Tracé, heures de passage, ensoleillement ---
+const rtOffsets = new Map();
+function rtDate(min) {  // minutes depuis minuit le jour du départ → instant réel (au-delà de 24 h aussi)
+  const wall = Date.UTC(rt.year, 0, 1 + rt.day) + min * 60000, k = Math.floor(wall / 3.6e6);
+  let o = rtOffsets.get(k);
+  if (o === undefined) { const g = tzOffsetMin(k * 3.6e6, state.tz); rtOffsets.set(k, o = tzOffsetMin(k * 3.6e6 - g * 60000, state.tz)); }
+  return new Date(wall - o * 60000);
+}
+let rtToken = 0;
+async function rtChanged() {  // le tracé a changé
+  const tok = ++rtToken;
+  rtSave(); rtDrawNodes(); rtUI();
+  const raw = [];
+  for (const l of rt.legs) for (const q of l.pts) if (!raw.length || havM(raw[raw.length - 1], q) > 0.5) raw.push(q);
+  if (raw.length < 2) { rt.track = rt.tl = null; rtDraw(); rtUI(); return; }
+  if (!rt.tl) rtDrawPlain(raw);
+  const step = Math.max(20, lineLen(raw) / 2500), p = [raw[0]], d = [0];
+  for (let i = 1; i < raw.length; i++) {
+    const a = raw[i - 1], b = raw[i], n = Math.ceil(havM(a, b) / step), d0 = d[d.length - 1], L0 = havM(a, b);
+    for (let k = 1; k <= n; k++) { p.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]); d.push(d0 + L0 * k / n); }
+  }
+  const missing = await rtLoadDem(p);
+  if (tok !== rtToken) return;
+  rt.missing = missing;
+  demKey = "";
+  // Altitude lissée sur ±60 m : le relief est en pixels de ~13 m, un sentier à flanc y zigzague
+  let last = 0;
+  const raws = p.map(([lat, lon]) => { const q = map.project([lat, lon], 13), h = demAt(13, Math.floor(q.x), Math.floor(q.y)); return last = Number.isNaN(h) ? last : h; });
+  const cum = [0];
+  for (let i = 1; i < p.length; i++) cum.push(cum[i - 1] + (raws[i] + raws[i - 1]) / 2 * (d[i] - d[i - 1]));
+  let lo = 0, hi = 0;
+  const h = d.map((x, i) => {
+    while (d[lo] < x - 60) lo++;
+    while (hi < d.length - 1 && d[hi + 1] <= x + 60) hi++;
+    return hi > lo ? (cum[hi] - cum[lo]) / (d[hi] - d[lo]) : raws[i];
+  });
+  let up = 0, down = 0, ref = h[0];
+  for (const v of h) if (Math.abs(v - ref) >= 5) { v > ref ? up += v - ref : down += ref - v; ref = v; }
+  rt.track = { p, d, h, up, down };
+  rtSchedule();
+}
+function rtSchedule() {  // seuls l'heure, le rythme, l'activité ou les pauses ont changé
+  rtSave();
+  const T = rt.track;
+  if (!T) { rtUI(); return; }
+  demKey = "";
+  // Chaque pause reste à son endroit : le point du tracé le plus proche, au même passage si on y passe deux fois
+  const stops = new Map();
+  for (const q of rt.pauses) {
+    const ds = T.p.map(p => havM(p, [q.lat, q.lon])), near = ds.reduce((m, v) => Math.min(m, v), Infinity) + 15;
+    let k = -1;
+    ds.forEach((v, i) => { if (v <= near && (k < 0 || Math.abs(T.d[i] - q.d) < Math.abs(T.d[k] - q.d))) k = i; });
+    q.i = k; q.d = T.d[k];
+    stops.set(k, [...(stops.get(k) || []), q]);
+  }
+  const tl = [];
+  let t = rt.dep;
+  const add = (i, pause) => {
+    const [lat, lon] = T.p[i];
+    tl.push({ t, lat, lon, d: T.d[i], h: T.h[i], pause, s: sunlitAt(lat, lon, sunPosition(rtDate(t), lat, lon)) });
+  };
+  for (let i = 0; i < T.p.length; i++) {
+    if (i) t += legMinutes(rt.act, T.d[i] - T.d[i - 1], T.h[i] - T.h[i - 1]) / (rt.pace / 100);
+    add(i, false);
+    for (const q of stops.get(i) || []) {
+      q.t = t;
+      for (let left = q.min; left > 0; left -= 5) { t += Math.min(5, left); add(i, true); }
+    }
+  }
+  rt.tl = tl;
+  rt.pauses.sort((a, b) => a.t - b.t);
+  rtDraw();
+  rtCursor(Math.min(Math.max(rt.cur, tl[0].t), t), false);
+  rtUI();
+}
+
+// --- Dessin sur la carte ---
+map.createPane("route").style.zIndex = 590;
+const rtLines = L.layerGroup().addTo(map), rtNodes = L.layerGroup(), rtMarks = L.layerGroup().addTo(map);
+const RT_COLORS = { 1: "#f59a0c", 0: "#2f3fb0", 2: "#0b0d18", "-1": "#7c8090" };
+const rtLine = (pts, o) => L.polyline(pts, { pane: "route", interactive: false, lineCap: "round", lineJoin: "round", ...o }).addTo(rtLines);
+let rtDot = null;
+function rtDrawPlain(pts) { rtLines.clearLayers(); rtLine(pts, { color: "#fff", weight: 8 }); rtLine(pts, { color: "#7c8090", weight: 5 }); }
+function rtDraw() {
+  rtLines.clearLayers(); rtMarks.clearLayers();
+  const tl = rt.tl;
+  if (!tl) { rtDot = null; return; }
+  rtLine(tl.map(q => [q.lat, q.lon]), { color: "#fff", weight: 8 });
+  for (let i = 1, a = 0; i < tl.length; i++) if (i === tl.length - 1 || tl[i + 1].s !== tl[i].s) {
+    rtLine(tl.slice(a, i + 1).map(q => [q.lat, q.lon]), { color: RT_COLORS[tl[i].s], weight: 5 });
+    a = i;
+  }
+  for (const l of rt.legs) if (l.failed || !l.done) rtLine(l.pts, { color: "#fff", weight: 2, dashArray: "2 8" });  // ligne droite de secours
+  for (const q of rt.pauses) {
+    const s = tl.find(x => x.t >= q.t);
+    L.marker([s.lat, s.lon], { interactive: false, icon: L.divIcon({ className: "rt-pause", html: `⏸ ${fmtPause(q.min)}`, iconSize: [0, 0], iconAnchor: [-9, 26] }) }).addTo(rtMarks);
+  }
+  rtDot = L.circleMarker([tl[0].lat, tl[0].lon], { pane: "route", radius: 8, color: "#fff", weight: 3, fillColor: "#1d2130", fillOpacity: 1, interactive: false }).addTo(rtMarks);
+}
+function rtDrawNodes() {
+  rtNodes.clearLayers();
+  if (!rt.active) { rtNodes.remove(); return; }
+  rtNodes.addTo(map);
+  const n = rt.nodes.length, edit = rt.tool === "points";
+  rt.nodes.forEach((q, i) => {
+    const cls = i === 0 ? " start" : i === n - 1 ? " end" : "";
+    if (!edit && !cls) return;
+    const m = L.marker([q.lat, q.lon], { draggable: edit, interactive: edit, title: i === 0 ? "Départ" : i === n - 1 ? "Arrivée" : `Point ${i + 1}`,
+      zIndexOffset: cls ? 100 : 0, icon: L.divIcon({ className: `rt-node${cls}`, html: "<i></i>", iconSize: [34, 34] }) }).addTo(rtNodes);
+    if (!edit) return;
+    m.on("dragend", () => { const ll = m.getLatLng(); rtMoveNode(i, ll.lat, ll.lng); });
+    m.on("click", () => rtNodeMenu(i));
+  });
+}
+function rtNodeMenu(i) {
+  const q = rt.nodes[i], box = document.createElement("div");
+  box.className = "rt-menu";
+  const item = (text, cls, fn) => { const b = document.createElement("button"); b.type = "button"; b.className = `dl-btn ${cls}`; b.textContent = text; b.onclick = () => { map.closePopup(); fn(); }; box.append(b); };
+  if (i < rt.nodes.length - 1) item(i ? "Revenir ici" : "Revenir au départ", "", () => rtAddPoint(q.lat, q.lon));
+  if (rt.tl) item("Pause ici", "", () => {
+    let d = 0;
+    for (let k = 0; k < i; k++) d += lineLen(rt.legs[k].pts);
+    rtAddPause(q.lat, q.lon, d);
+  });
+  item("Supprimer ce point", "danger", () => rtDeleteNode(i));
+  L.popup({ autoPanPaddingBottomRight: [10, $("rtSheet").offsetHeight + 10], offset: [0, -4] }).setLatLng([q.lat, q.lon]).setContent(box).openOn(map);
+}
+// Point du parcours le plus proche d'un appui, à 40 px au plus
+function rtNearest(ll) {
+  if (!rt.tl) return null;
+  const c = map.latLngToContainerPoint(ll);
+  let best = null, m = 40;
+  for (const q of rt.tl) { const d = map.latLngToContainerPoint([q.lat, q.lon]).distanceTo(c); if (d < m) { m = d; best = q; } }
+  return best;
+}
+function rtAddPause(lat, lon, d) { rtRemember(); rt.pauses.push({ lat, lon, d, min: 15 }); rtSchedule(); }
+let popupAtDown = false;
+document.addEventListener("pointerdown", () => { popupAtDown = !!document.querySelector(".leaflet-popup"); }, true);
+function rtTap(ll) {
+  if (popupAtDown) return;  // l'appui ferme seulement le menu d'un point
+  if (rt.tool === "points") { rtAddPoint(ll.lat, ll.lng); return; }
+  if (rt.tool === "draw") return;
+  const q = rtNearest(ll);
+  if (!q) return;
+  if (rt.tool === "pause") rtAddPause(q.lat, q.lon, q.d);
+  else rtCursor(q.t);
+}
+
+// --- Tracé au doigt ---
+// Un doigt trace, deux doigts déplacent et zooment la carte. Près d'un bord, la carte défile sous le doigt.
+// Si le second doigt arrive juste après le premier, le début de trait est oublié : c'était un déplacement.
+{
+  const box = map.getContainer(), down = new Set();
+  let s = null, wait = false, raf = 0;
+  const EDGE = 48, line = L.polyline([], { pane: "route", color: "#d6336c", weight: 5, opacity: 0.9, interactive: false });
+  const view = () => {  // partie de la carte non cachée par la fiche
+    const r = box.getBoundingClientRect(), f = $("rtSheet").getBoundingClientRect();
+    return { l: r.left, t: r.top, r: r.right, b: f.width > r.width * 0.7 ? f.top : r.bottom };
+  };
+  const add = () => {
+    const r = box.getBoundingClientRect(), ll = map.containerPointToLatLng([s.x - r.left, s.y - r.top]);
+    s.pts.push([ll.lat, ll.lng]); line.setLatLngs(s.pts);
+  };
+  const scroll = () => {
+    raf = 0;
+    if (!s) return;
+    const v = view(), push = (p, a, b) => p < a + EDGE ? -Math.min(1, (a + EDGE - p) / EDGE) : p > b - EDGE ? Math.min(1, (p - b + EDGE) / EDGE) : 0;
+    const dx = Math.round(push(s.x, v.l, v.r) * 9), dy = Math.round(push(s.y, v.t, v.b) * 9);
+    if (s.moved && (dx || dy)) { map.panBy([dx, dy], { animate: false }); add(); }
+    raf = requestAnimationFrame(scroll);
+  };
+  const finish = keep => {
+    const cur = s;
+    s = null; line.remove(); cancelAnimationFrame(raf); raf = 0;
+    if (!cur || !keep || !cur.moved || cur.pts.length < 2) return;
+    const c = map.getCenter(), mpp = EARTH * Math.cos(c.lat * rad) / (256 * 2 ** map.getZoom());
+    rtAddStroke(simplify(cur.pts, mpp * 2), mpp * 45);
+  };
+  box.addEventListener("pointerdown", e => {
+    if (!rt.active || rt.tool !== "draw" || e.button > 0 || e.target.closest(".leaflet-control-container")) return;
+    down.add(e.pointerId);
+    if (down.size > 1) { finish(s && (s.len > 40 || e.timeStamp - s.t0 > 400)); wait = true; return; }
+    if (wait) return;
+    s = { id: e.pointerId, x: e.clientX, y: e.clientY, t0: e.timeStamp, len: 0, moved: false, pts: [] };
+    line.addTo(map); add();
+    raf = requestAnimationFrame(scroll);
+  }, true);
+  addEventListener("pointermove", e => {
+    if (!s || e.pointerId !== s.id) return;
+    const d = Math.hypot(e.clientX - s.x, e.clientY - s.y);
+    if (d < 3) return;
+    s.len += d; s.x = e.clientX; s.y = e.clientY;
+    if (s.len > 10) s.moved = true;
+    add();
+  });
+  const up = e => {
+    down.delete(e.pointerId);
+    if (s && e.pointerId === s.id) finish(true);
+    if (!down.size) wait = false;
+  };
+  addEventListener("pointerup", up);
+  addEventListener("pointercancel", up);
+}
+
+// --- Curseur : l'endroit et l'heure de passage ; la carte montre les ombres à cette heure ---
+const fmtClock = t => { const m = Math.round(t), j = Math.floor(m / 1440); return fmtMin(m % 1440) + (j ? ` (+${j} j)` : ""); };
+const fmtPause = m => m < 60 ? `${m} min` : fmtDur(m);
+const SUN_WORD = { 1: ["sun", "soleil"], 0: ["shade", "ombre"], 2: ["night", "nuit"], "-1": ["", "relief manquant"] };
+function rtCursor(t, sync = true) {
+  const tl = rt.tl;
+  if (!tl) return;
+  rt.cur = t;
+  let a = 0, b = tl.length - 1;
+  while (a < b) { const m = (a + b) >> 1; if (tl[m].t < t) a = m + 1; else b = m; }
+  const q = tl[a], [cls, word] = SUN_WORD[q.s];
+  rtDot?.setLatLng([q.lat, q.lon]);
+  $("rtCur").innerHTML = `${fmtClock(t)} · ${(q.d / 1000).toFixed(1).replace(".", ",")} km · ${Math.round(q.h)} m <span class="pill ${cls}">${word}</span>${q.pause ? "pause" : ""}`;
+  $("rtChart").setAttribute("aria-valuetext", $("rtCur").textContent);
+  if (sync) {
+    const m = Math.round(t), d = new Date(Date.UTC(rt.year, 0, 1 + rt.day + Math.floor(m / 1440))), y = d.getUTCFullYear(), day = Math.round((d - Date.UTC(y, 0, 1)) / 86400000);
+    state.minute = m % 1440;
+    if (y !== state.year || day !== state.day) setDate(y, day); else requestRender();
+    syncTimeInput();
+    // la carte suit le curseur quand il sort de la partie visible
+    map.panInside([q.lat, q.lon], { paddingTopLeft: [60, 40], paddingBottomRight: [60, $("rtSheet").offsetHeight + 40], animate: false });
+  }
+  rtChartDraw();
+}
+function rtChartDraw() {
+  const c = $("rtChart"), tl = rt.tl, w = c.clientWidth, h = c.clientHeight, dpr = devicePixelRatio || 1;
+  if (!w || !tl) return;
+  c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+  const g = c.getContext("2d"), cs = getComputedStyle(document.documentElement), tok = n => cs.getPropertyValue(n).trim();
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const t0 = tl[0].t, t1 = Math.max(tl[tl.length - 1].t, t0 + 1), base = h - 15, X = t => (t - t0) / (t1 - t0) * w;
+  let lo = Infinity, hi = -Infinity;
+  for (const q of tl) { lo = Math.min(lo, q.h); hi = Math.max(hi, q.h); }
+  const Y = v => base - 14 - (v - lo) / Math.max(hi - lo, 60) * (base - 30);
+  const col = { 1: tok("--sun"), 0: tok("--shade"), 2: tok("--night"), "-1": tok("--muted") };
+  for (let i = 1; i < tl.length; i++) {
+    const a = tl[i - 1], b = tl[i], x0 = X(a.t), x1 = X(b.t);
+    g.fillStyle = col[b.s];
+    g.beginPath(); g.moveTo(x0, base); g.lineTo(x0, Y(a.h)); g.lineTo(x1 + 0.6, Y(b.h)); g.lineTo(x1 + 0.6, base); g.fill();
+  }
+  g.font = `10px ${tok("--font-num")}`; g.textBaseline = "alphabetic"; g.fillStyle = tok("--fg");
+  g.textAlign = "center";
+  for (const q of rt.pauses) g.fillText("⏸", Math.min(w - 6, Math.max(6, X(q.t + q.min / 2))), Math.max(10, Y(tl.find(x => x.t >= q.t).h) - 3));
+  g.fillStyle = tok("--muted");
+  const every = [1, 2, 3, 6, 12, 24].find(k => X(t0 + k * 60) >= 38) || 24;
+  for (let k = Math.ceil(t0 / 60 / every) * every; k * 60 <= t1; k += every) {
+    const x = X(k * 60);
+    g.fillRect(Math.round(x), base, 1, 4);
+    if (x > 10 && x < w - 10) g.fillText(`${k % 24}h`, x, h - 1);
+  }
+  g.textAlign = "left"; g.fillText(`${Math.round(lo)}–${Math.round(hi)} m`, 2, 9);
+  g.fillStyle = tok("--fg"); g.fillRect(X(rt.cur) - 1, 0, 2, base);
+}
+{
+  const c = $("rtChart");
+  let on = false;
+  const go = e => { const r = c.getBoundingClientRect(), tl = rt.tl; if (tl) { rtStop(); rtCursor(tl[0].t + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (tl[tl.length - 1].t - tl[0].t)); } };
+  c.addEventListener("pointerdown", e => { on = true; try { c.setPointerCapture(e.pointerId); } catch { /* pointeur déjà parti */ } go(e); });
+  c.addEventListener("pointermove", e => { if (on) go(e); });
+  for (const n of ["pointerup", "pointercancel"]) c.addEventListener(n, () => { on = false; });
+  c.addEventListener("keydown", e => {
+    const k = { ArrowLeft: -5, ArrowRight: 5, PageDown: -30, PageUp: 30 }[e.key], tl = rt.tl;
+    if (k && tl) { e.preventDefault(); rtCursor(Math.max(tl[0].t, Math.min(tl[tl.length - 1].t, rt.cur + k))); }
+  });
+}
+let rtAnim = 0;
+function rtStop() { cancelAnimationFrame(rtAnim); rtAnim = 0; $("rtPlay").setAttribute("aria-pressed", false); }
+$("rtPlay").onclick = () => {
+  if (rtAnim) { rtStop(); return; }
+  if (!rt.tl) return;
+  $("rtPlay").setAttribute("aria-pressed", true);
+  let prev = performance.now();
+  if (rt.cur >= rt.tl[rt.tl.length - 1].t - 1) rt.cur = rt.tl[0].t;
+  const step = now => {
+    const tl = rt.tl;
+    if (!tl) { rtStop(); return; }
+    const end = tl[tl.length - 1].t;
+    rtCursor(Math.min(end, rt.cur + (now - prev) / 15000 * (end - tl[0].t)));  // tout le parcours en 15 s
+    prev = now;
+    if (rt.cur >= end) rtStop(); else rtAnim = requestAnimationFrame(step);
+  };
+  rtAnim = requestAnimationFrame(step);
+};
+
+// --- Fiche ---
+const RT_HINTS = {
+  view: () => rt.tl ? "" : "Choisis Points ou Doigt pour tracer un parcours.",
+  points: () => rt.nodes.length ? "Touche la carte pour continuer. Glisse un point pour le déplacer, touche-le pour le supprimer ou y revenir." : "Touche la carte pour poser le départ.",
+  draw: () => "Un doigt trace, deux doigts déplacent et zooment la carte. Au bord, elle défile toute seule.",
+  pause: () => rt.tl ? "Touche le parcours à l'endroit de la pause." : "Trace d'abord un parcours.",
+};
+const fmtKm = m => (m / 1000).toFixed(1).replace(".", ",");
+function rtUI() {
+  for (const [id, v] of [["rtTools", rt.tool], ["rtFollow", rt.follow]]) for (const b of $(id).children) b.setAttribute("aria-pressed", b.dataset.v === v);
+  const tracing = rt.tool === "points" || rt.tool === "draw", tl = rt.tl, T = rt.track;
+  $("rtFollowRow").hidden = !tracing;
+  $("rtResult").hidden = tracing || !tl;
+  $("rtOpts").hidden = rt.tool !== "view" || !tl;
+  $("rtPauses").hidden = rt.tool !== "pause" || !tl;
+  $("rtUndo").disabled = !rt.undo.length;
+  $("rtClear").disabled = !rt.nodes.length;
+  const msg = rt.busy ? "Recherche du chemin…" : rt.error || (rt.missing && tl ? "Une partie du relief n'a pas pu être chargée : ensoleillement incomplet." : "") || (tracing && rt.note) || RT_HINTS[rt.tool]();
+  $("rtHint").textContent = msg; $("rtHint").hidden = !msg;
+  $("rtHint").classList.toggle("err", !rt.busy && !!rt.error);
+  $("rtSum").hidden = !tl;
+  if (tl) {
+    const sum = { 0: 0, 1: 0, 2: 0, "-1": 0 }, rest = rt.pauses.reduce((s, q) => s + q.min, 0), total = tl[tl.length - 1].t - tl[0].t;
+    for (let i = 1; i < tl.length; i++) sum[tl[i].s] += tl[i].t - tl[i - 1].t;
+    const dur = m => fmtDur(Math.round(m));
+    $("rtSum").innerHTML = `<b>${fmtKm(T.d[T.d.length - 1])} km</b> · ↑ <b>${Math.round(T.up)} m</b> ↓ <b>${Math.round(T.down)} m</b> · <b>${dur(total)}</b>${rest ? ` dont ${fmtPause(rest)} de pause` : ""}<br>`
+      + `<b>${fmtClock(tl[0].t)}</b> → <b>${fmtClock(tl[tl.length - 1].t)}</b> <span class="pill sun">soleil ${dur(sum[1])} · ${Math.round(sum[1] / total * 100)} %</span><span class="pill shade">ombre ${dur(sum[0])}</span>${sum[2] >= 1 ? `<span class="pill night">nuit ${dur(sum[2])}</span>` : ""}`;
+  }
+  $("rtAct").value = rt.act; $("rtPace").value = rt.pace;
+  if (document.activeElement !== $("rtTime")) $("rtTime").value = fmtMin(rt.dep);
+  if (document.activeElement !== $("rtDate")) $("rtDate").value = new Date(Date.UTC(rt.year, 0, 1 + rt.day)).toISOString().slice(0, 10);
+  const k = rt.pace / 100, flat = 60 / legMinutes(rt.act, 1000, 0) * k, climb = 60 * 200 / legMinutes(rt.act, 1000, 200) * k;
+  const word = rt.pace < 80 ? "Tranquille" : rt.pace < 95 ? "Modéré" : rt.pace <= 110 ? "Normal" : rt.pace <= 140 ? "Soutenu" : "Rapide";
+  $("rtPaceText").textContent = `${word} · ${flat.toFixed(1).replace(".", ",")} km/h à plat, ${Math.round(climb / 10) * 10} m/h en montée`;
+  if (!$("rtPauses").hidden) $("rtPauses").replaceChildren(...rt.pauses.map(q => {
+    const li = document.createElement("li"), s = tl.find(x => x.t >= q.t);
+    li.innerHTML = `<span class="p-info">${fmtClock(q.t)} · ${Math.round(s.h)} m</span>`;
+    const btn = (text, title, fn) => { const b = document.createElement("button"); b.type = "button"; b.className = "icon-btn"; b.textContent = text; b.title = title; b.setAttribute("aria-label", title); b.onclick = fn; return b; };
+    const set = up => { const st = (up ? q.min : q.min - 1) < 60 ? 5 : (up ? q.min : q.min - 1) < 180 ? 15 : 60; rtRemember(); q.min = Math.max(5, Math.min(1440, q.min + (up ? st : -st))); rtSchedule(); };
+    const val = document.createElement("span"); val.className = "p-min"; val.textContent = fmtPause(q.min);
+    li.append(btn("−", "Pause plus courte", () => set(false)), val, btn("+", "Pause plus longue", () => set(true)),
+      btn("✕", "Supprimer la pause", () => { rtRemember(); rt.pauses = rt.pauses.filter(x => x !== q); rtSchedule(); }));
+    return li;
+  }));
+  if (!$("rtResult").hidden) rtChartDraw();
+}
+function rtSetTool(t) {
+  rt.tool = t;
+  map.closePopup();
+  if (t !== "view") rtStop();
+  const b = document.body.classList, on = rt.active;
+  b.toggle("rt-draw", on && t === "draw"); b.toggle("rt-points", on && t === "points");
+  map.dragging[on && t === "draw" ? "disable" : "enable"]();
+  map.doubleClickZoom[on && (t === "draw" || t === "points") ? "disable" : "enable"]();
+  rtDrawNodes(); rtUI();
+}
+function rtSave() {
+  try { localStorage.setItem(RT_KEY, JSON.stringify({ route: rtSnapshot(), act: rt.act, pace: rt.pace, dep: rt.dep, year: rt.year, day: rt.day, follow: rt.follow })); }
+  catch { /* stockage indisponible */ }
+}
+function rtOpen() {
+  if (rt.active) { rtClose(); return; }
+  setPlay(null);
+  $("settings").hidden = true;
+  rt.active = true;
+  document.body.classList.add("route-mode");
+  $("rtSheet").hidden = false;
+  if (!rt.tl) { rt.year = state.year; rt.day = state.day; }
+  rtSetTool(rt.nodes.length > 1 ? "view" : "points");
+  if (rt.tl) {
+    map.fitBounds(L.latLngBounds(rt.tl.map(q => [q.lat, q.lon])), { paddingTopLeft: [50, 60], paddingBottomRight: [50, $("rtSheet").offsetHeight + 30], maxZoom: 16 });
+    rtCursor(rt.cur);
+  }
+}
+function rtClose() {
+  rtStop();
+  rt.active = false;
+  rtSetTool("view");
+  document.body.classList.remove("route-mode");
+  $("rtSheet").hidden = true;
+  drawStrip(); drawDayStrip(); requestRender();
+}
+mapButton("topleft", "Parcours : tracer et voir l'ensoleillement", ICON_ROUTE, rtOpen);
+$("rtClose").onclick = rtClose;
+$("rtTools").onclick = e => { const v = e.target.closest("button")?.dataset.v; if (v) rtSetTool(v); };
+$("rtFollow").onclick = e => { const v = e.target.closest("button")?.dataset.v; if (v) { rt.follow = v; rt.error = ""; rtSave(); rtUI(); } };
+$("rtUndo").onclick = () => { map.closePopup(); rt.error = rt.note = ""; if (rt.undo.length) { rtRestore(rt.undo.pop()); rtChanged(); } };
+$("rtClear").onclick = () => { map.closePopup(); rtStop(); rtRemember(); rt.nodes = []; rt.legs = []; rt.pauses = []; rtSetTool("points"); rtChanged(); };  // ↶ le rend
+$("rtAct").innerHTML = Object.entries(ACTIVITIES).map(([id, a]) => `<option value="${id}">${a.label}</option>`).join("");
+$("rtAct").onchange = e => { rt.act = e.target.value; rtSchedule(); };
+$("rtPace").oninput = e => { rt.pace = +e.target.value; rtSchedule(); };
+// À un changement de départ, le curseur garde sa place sur le parcours
+function rtSetDep(dep) { const by = dep - rt.dep; rt.dep = dep; rt.cur += by; rtSchedule(); rtCursor(rt.cur); }
+$("rtTime").onchange = e => { const [h, m] = e.target.value.split(":").map(Number); if (Number.isFinite(h) && Number.isFinite(m)) rtSetDep(h * 60 + m); };
+$("rtDate").onchange = e => {
+  const [y, m, d] = e.target.value.split("-").map(Number);
+  if (!d) return;
+  rt.year = y; rt.day = Math.round((Date.UTC(y, m - 1, d) - Date.UTC(y, 0, 1)) / 86400000);
+  rtOffsets.clear();
+  rtSetDep(rt.dep);
+};
+addEventListener("resize", rtChartDraw);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", rtChartDraw);
+// Dernier parcours, retrouvé à l'ouverture ; un départ passé est ramené à aujourd'hui
+function rtInit() {
+  rt.year = state.year; rt.day = state.day;
+  try {
+    const s = JSON.parse(localStorage.getItem(RT_KEY) || "null");
+    if (!s) return;
+    Object.assign(rt, { act: ACTIVITIES[s.act] ? s.act : "hike", pace: s.pace || 100, dep: s.dep ?? 540, follow: s.follow || "osm" });
+    if (Date.UTC(s.year, 0, 1 + s.day) > Date.UTC(rt.year, 0, 1 + rt.day)) { rt.year = s.year; rt.day = s.day; }
+    rt.cur = rt.dep;
+    rtRestore(s.route);
+    if (rt.nodes.length) rtChanged();
+  } catch (e) { console.error(e); }
+}
+
 // ---------- Nouvelle version ----------
 // APP_VERSION est à augmenter à chaque mise en ligne. L'app compare la sienne à celle du index.html en ligne :
 // s'il est plus récent, le bouton « ⚠ Mise à jour » apparaît ; il recharge la page depuis le serveur
 // (favoris et réglages conservés). Vérifié à l'ouverture, au retour sur l'app et toutes les 30 minutes.
-const APP_VERSION = 7;
+const APP_VERSION = 8;
 async function checkVersion() {
   try {
     const txt = await (await fetch(`./?check=${Date.now()}`, { cache: "no-store" })).text();
@@ -1884,6 +2764,7 @@ state.minute = Math.round((nowParts.hour * 60 + nowParts.minute) / 5) * 5 % 1440
 // si on ouvre la page la nuit, on se place à 10h
 if (sunPosition(dateAt(state.minute), state.place.lat, state.place.lon).alt <= 0) state.minute = 600;
 setPlace(state.place, false);
+rtInit();
 // Vue de départ : tous les favoris, avec de la marge, au-dessus du panneau du bas
 if (state.favs.length > 1) {
   const b = L.latLngBounds(state.favs.map(f => [f.lat, f.lon])).pad(0.08);
