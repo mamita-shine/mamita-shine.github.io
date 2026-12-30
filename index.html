@@ -1959,7 +1959,7 @@ const rt = {
   nodes: [], legs: [], pauses: [],
   track: null,   // points du tracé avec altitude : { p: [[lat, lon]…], d, h }
   tl: null,      // déroulé dans le temps : [{ t, lat, lon, d, h, s }], s = 0 ombre, 1 soleil, 2 nuit, -1 inconnu
-  cur: 0, undo: [], error: "", busy: 0,
+  cur: 0, undo: [], error: "", note: "", busy: 0,
 };
 const havM = (a, b) => {  // distance (m) entre deux [lat, lon] proches
   const y = (b[0] - a[0]) * 111195, x = (b[1] - a[1]) * 111195 * Math.cos((a[0] + b[0]) / 2 * rad);
@@ -2027,12 +2027,17 @@ async function rtFetch(url) {
 }
 
 // --- Chemins OpenStreetMap (BRouter) ---
-async function followOsm(via) {
+async function followOsm(via, retry = true) {
   const profile = ACTIVITIES[rt.act].osm, ll = via.map(p => `${p[1].toFixed(6)},${p[0].toFixed(6)}`).join("|");
   const r = await rtFetch(`https://brouter.de/brouter?lonlats=${encodeURIComponent(ll)}&profile=${profile}&alternativeidx=0&format=geojson`);
   const txt = await r.text();
   let c = null;
   try { c = JSON.parse(txt).features[0].geometry.coordinates; } catch { /* BRouter répond en texte en cas d'erreur */ }
+  if (/watchdog|killed|timeout/i.test(txt) && !c) {  // serveur chargé : un seul nouvel essai, après une pause
+    if (!retry) throw new Error("service OSM surchargé, annule (↶) et réessaie dans un instant");
+    await new Promise(res => setTimeout(res, 2500));
+    return followOsm(via, false);
+  }
   if (!r.ok || !c?.length) throw new Error(/not mapped/.test(txt) ? "pas de chemin OSM assez proche" : r.status === 429 ? "trop de demandes, réessaie dans un instant" : "aucun chemin OSM trouvé");
   return c.map(([lon, lat]) => [lat, lon]);
 }
@@ -2172,11 +2177,13 @@ function routeLeg(leg) {  // l'un après l'autre : un tronçon part du point rec
   rtQueue = rtQueue.then(async () => {
     if (stale()) return;
     const a = [leg.a.lat, leg.a.lon], b = [leg.b.lat, leg.b.lon];
-    const via = leg.stroke ? viaPoints([a, ...leg.stroke.slice(1, -1), b], Math.max(400, lineLen(leg.stroke) / 25)) : [a, b];
+    const via = leg.stroke ? viaPoints([a, ...leg.stroke.slice(1, -1), b], Math.max(leg.mode === "ch" ? 400 : 800, lineLen(leg.stroke) / 25)) : [a, b];
     try {
       const pts = trimSpurs(await (leg.mode === "ch" ? followCh(via, leg.stroke) : followOsm(via)));
       if (stale()) return;
       if (pts.length < 2) throw new Error("points trop proches");
+      const gap = Math.max(havM(a, pts[0]), havM(b, pts[pts.length - 1]));
+      if (gap > 1000) throw new Error("aucun chemin à moins de 1 km");
       // Point posé près du chemin : il s'y recale. Plus loin (sommet, cabane…) : on y va tout droit
       const first = rt.legs[0] === leg;
       if (first && havM(a, pts[0]) < 80) [leg.a.lat, leg.a.lon] = pts[0]; else if (havM(a, pts[0]) > 2) pts.unshift(a);
@@ -2184,6 +2191,7 @@ function routeLeg(leg) {  // l'un après l'autre : un tronçon part du point rec
       if (havM(b, e) < 80) [leg.b.lat, leg.b.lon] = e; else pts.push(b);
       leg.pts = pts;
       rt.error = "";
+      rt.note = gap > 80 ? `Point à ${Math.round(gap / 10) * 10} m du chemin : ce bout est tracé tout droit.` : "";
       map.attributionControl.addAttribution(leg.mode === "ch" ? "Chemins : © swisstopo" : "Parcours : BRouter, © OpenStreetMap");
     } catch (err) {
       if (stale()) return;
@@ -2204,7 +2212,7 @@ function rtRestore(s) {
   rt.legs = o.legs.map((l, i) => ({ ...l, a: o.nodes[i], b: o.nodes[i + 1] }));
   rt.legs.filter(l => !l.done).forEach(routeLeg);
 }
-function rtRemember() { rt.undo.push(rtSnapshot()); if (rt.undo.length > 40) rt.undo.shift(); rt.error = ""; }
+function rtRemember() { rt.undo.push(rtSnapshot()); if (rt.undo.length > 40) rt.undo.shift(); rt.error = rt.note = ""; }
 
 function rtStart(lat, lon) {
   rt.nodes.push({ lat, lon });
@@ -2623,7 +2631,7 @@ function rtUI() {
   $("rtPauses").hidden = rt.tool !== "pause" || !tl;
   $("rtUndo").disabled = !rt.undo.length;
   $("rtClear").disabled = !rt.nodes.length;
-  const msg = rt.busy ? "Recherche du chemin…" : rt.error || (rt.missing && tl ? "Une partie du relief n'a pas pu être chargée : ensoleillement incomplet." : "") || RT_HINTS[rt.tool]();
+  const msg = rt.busy ? "Recherche du chemin…" : rt.error || (rt.missing && tl ? "Une partie du relief n'a pas pu être chargée : ensoleillement incomplet." : "") || (tracing && rt.note) || RT_HINTS[rt.tool]();
   $("rtHint").textContent = msg; $("rtHint").hidden = !msg;
   $("rtHint").classList.toggle("err", !rt.busy && !!rt.error);
   $("rtSum").hidden = !tl;
@@ -2692,7 +2700,7 @@ mapButton("topleft", "Parcours : tracer et voir l'ensoleillement", ICON_ROUTE, r
 $("rtClose").onclick = rtClose;
 $("rtTools").onclick = e => { const v = e.target.closest("button")?.dataset.v; if (v) rtSetTool(v); };
 $("rtFollow").onclick = e => { const v = e.target.closest("button")?.dataset.v; if (v) { rt.follow = v; rt.error = ""; rtSave(); rtUI(); } };
-$("rtUndo").onclick = () => { map.closePopup(); rt.error = ""; if (rt.undo.length) { rtRestore(rt.undo.pop()); rtChanged(); } };
+$("rtUndo").onclick = () => { map.closePopup(); rt.error = rt.note = ""; if (rt.undo.length) { rtRestore(rt.undo.pop()); rtChanged(); } };
 $("rtClear").onclick = () => { map.closePopup(); rtStop(); rtRemember(); rt.nodes = []; rt.legs = []; rt.pauses = []; rtSetTool("points"); rtChanged(); };  // ↶ le rend
 $("rtAct").innerHTML = Object.entries(ACTIVITIES).map(([id, a]) => `<option value="${id}">${a.label}</option>`).join("");
 $("rtAct").onchange = e => { rt.act = e.target.value; rtSchedule(); };
