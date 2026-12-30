@@ -195,6 +195,8 @@ button { font: inherit; color: var(--fg) }
   padding: 8px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line);
   box-shadow: 0 8px 28px rgba(10,12,30,.3);
 }
+#btnPlaceClose { display: none }
+.panel.typing #btnPlaceClose { display: inline-grid }
 #placeInfo { font-size: 13px; line-height: 1.45; padding: 5px 8px; border-radius: 8px; background: var(--chip) }
 #placeInfo b { font-family: var(--font-num); font-weight: 500 }
 #placeInfo strong { font-weight: 600 }
@@ -214,6 +216,11 @@ button { font: inherit; color: var(--fg) }
 .row { display: grid; gap: 4px }
 .row-head { display: flex; align-items: center; gap: 6px }
 .row-head output { font-family: var(--font-num); font-size: 15px; font-weight: 500 }
+/* Bouton « Now » : il déborde vers le haut, dans l'espace libre au-dessus de la ligne, sans agrandir le panneau */
+.now-btn { flex: none; position: relative; z-index: 1; height: 42px; margin: -12px 0 0; padding: 0 20px; border: 0; border-radius: 10px;
+  background: var(--sun); color: #1d2130; font-size: 17px; font-weight: 700; cursor: pointer }
+.panel:not(.collapsed) .now-btn { height: 36px; margin-top: -6px }  /* sans toucher la barre des jours */
+.now-btn:active { filter: brightness(.92) }
 /* Date affichée en jj.mm.aaaa ; le champ date natif, invisible par-dessus, ouvre le calendrier */
 .date-pick {
   position: relative; flex: 1; min-width: 0; height: 30px; box-sizing: border-box; border: 1px solid var(--line);
@@ -262,6 +269,7 @@ input[type=range] { width: 100%; margin: 0; accent-color: var(--sun) }
     </div>
     <button class="icon-btn" id="btnGps" title="Ma position"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
     <button class="icon-btn" id="btnStar" title="Ajouter ce lieu aux favoris">☆</button>
+    <button class="icon-btn" id="btnPlaceClose" title="Revenir au menu" aria-label="Revenir au menu">✕</button>
   </div>
   <div id="favs" class="chips more" aria-label="Favoris"></div>
   <div id="placeInfo" class="more">Clique sur la carte ou cherche un lieu.</div>
@@ -283,6 +291,7 @@ input[type=range] { width: 100%; margin: 0; accent-color: var(--sun) }
       <output id="timeLabel">–</output>
       <span id="sun" aria-hidden="true"></span>
       <span id="status"></span>
+      <button class="now-btn" id="btnNow" title="Revenir à la date et à l'heure actuelles">Now</button>
       <button class="play" id="playDay" aria-pressed="false" title="Faire défiler la journée"><svg class="i-play" viewBox="0 0 10 10"><path d="M2 1l7 4-7 4z"/></svg><svg class="i-pause" viewBox="0 0 10 10"><path d="M2 1h2.2v8H2zM5.8 1H8v8H5.8z"/></svg></button>
     </div>
     <div class="strip">
@@ -1211,14 +1220,18 @@ async function pickPoint(lat, lon, fly) {
   if (sameLoc(p, state.place)) setPlace(p, false);
 }
 // (pas pendant le choix d'une zone hors ligne : un appui sur la carte ne doit pas changer le lieu)
-map.on("click", e => { if (!document.body.classList.contains("dl-mode")) pickPoint(e.latlng.lat, e.latlng.lng, false); });
+// (ni quand l'appui sert à quitter le champ de recherche détaché)
+let typingAtDown = false;
+document.addEventListener("pointerdown", () => { typingAtDown = $("panel").classList.contains("typing"); }, true);
+map.on("click", e => { if (!typingAtDown && !document.body.classList.contains("dl-mode")) pickPoint(e.latlng.lat, e.latlng.lng, false); });
 
 $("btnGps").onclick = () => {
   if (!navigator.geolocation) { setStatus("Géolocalisation indisponible"); return; }
   setStatus("Localisation…");
   navigator.geolocation.getCurrentPosition(
     pos => { setStatus(""); pickPoint(pos.coords.latitude, pos.coords.longitude, true); },
-    err => setStatus(err.code === 1 ? "Position refusée" : "Position introuvable"),
+    // le champ détaché reprend sa place, sinon le message, dans le panneau masqué, ne se verrait pas
+    err => { $("btnGps").blur(); $("panel").classList.remove("typing"); setStatus(err.code === 1 ? "Position refusée" : "Position introuvable"); },
     { enableHighAccuracy: true, timeout: 10000 });
 };
 
@@ -1467,6 +1480,14 @@ $("dateInput").addEventListener("change", e => {
 $("prevDay").onclick = () => setDate(state.year, state.day - 1);
 $("nextDay").onclick = () => setDate(state.year, state.day + 1);
 $("today").onclick = () => setToday();
+// « Now » : date et heure actuelles au lieu suivi, même de nuit ; arrête la lecture en cours
+$("btnNow").onclick = () => {
+  setPlay(null);
+  const p = tzParts(Date.now(), state.tz);
+  state.minute = p.hour % 24 * 60 + p.minute;
+  setToday();
+  syncTimeInput();
+};
 timeInput.addEventListener("input", () => { state.minute = fracToMin(timeInput.value / TIME_STEPS); requestRender(); });
 $("opacity").addEventListener("input", e => { state.opacity = +e.target.value; save(); requestRender(); });
 function setMode(m) {
@@ -1554,7 +1575,10 @@ if (window.visualViewport) {
   // Sur écran tactile, le champ du lieu se détache du panneau tant qu'on écrit
   const placeBox = $("search").closest(".place"), touch = matchMedia("(pointer: coarse)");
   const setTyping = on => { panel.classList.toggle("typing", on && touch.matches); fit(); };
-  placeBox.addEventListener("focusin", () => setTyping(true));
+  // Seulement au focus du champ : si le bouton GPS ou ★ se déplaçait dès qu'on le touche, le navigateur
+  // n'enverrait pas l'appui (click) au bouton. Le GPS détache donc le champ une fois l'appui reçu
+  $("search").addEventListener("focus", () => setTyping(true));
+  $("btnGps").addEventListener("click", () => setTyping(true));
   placeBox.addEventListener("focusout", () => setTimeout(() => {
     if (!placeBox.contains(document.activeElement)) setTyping(false);
   }));
@@ -1562,6 +1586,14 @@ if (window.visualViewport) {
   $("results").addEventListener("click", () => setTimeout(() => {
     if ($("results").hidden) { document.activeElement?.blur(); setTyping(false); }
   }));
+  // Retour au menu sans choisir de lieu : ✕, Échap ou un appui en dehors du champ (typingAtDown : pas
+  // l'appui qui vient de le détacher). Capture : certains appuis sur la carte ne remontent pas
+  const stopTyping = () => { document.activeElement?.blur(); $("results").hidden = true; setTyping(false); };
+  $("btnPlaceClose").onclick = stopTyping;
+  placeBox.addEventListener("keydown", e => { if (e.key === "Escape") stopTyping(); });
+  document.addEventListener("click", e => {
+    if (typingAtDown && panel.classList.contains("typing") && !placeBox.contains(e.target)) stopTyping();
+  }, true);
   vv.addEventListener("resize", fit);
   vv.addEventListener("scroll", fit);
   $("search").addEventListener("focus", () => setTimeout(fit, 300));
@@ -1822,7 +1854,7 @@ $("dlListClose").onclick = closeZoneList;
 // APP_VERSION est à augmenter à chaque mise en ligne. L'app compare la sienne à celle du index.html en ligne :
 // s'il est plus récent, le bouton « ⚠ Mise à jour » apparaît ; il recharge la page depuis le serveur
 // (favoris et réglages conservés). Vérifié à l'ouverture, au retour sur l'app et toutes les 30 minutes.
-const APP_VERSION = 5;
+const APP_VERSION = 7;
 async function checkVersion() {
   try {
     const txt = await (await fetch(`./?check=${Date.now()}`, { cache: "no-store" })).text();
