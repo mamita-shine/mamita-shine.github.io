@@ -23,7 +23,7 @@ Carte interactive des zones à l'ombre et au soleil créées par le relief, part
 
 ## Deux sites, un seul fichier
 
-Les mêmes fichiers servent deux sites : https://shadows-map.github.io/ (« Shadows Map ») et https://mamita-shine.github.io/ (« Mamita Shine », pour randonner au soleil). Le nom, la favicon, l'icône de raccourci et le manifeste sont choisis selon l'adresse. Les fichiers `mamita-shine-*` et `mamita-shine.webmanifest` sont ceux de Mamita Shine. `mamita-shine-flyer.png` (2048 px) est la même icône en grand, pour les flyers ; le site ne l'utilise pas. Pour tester ailleurs, ajouter `?app=mamita-shine` ou `?app=shadows-map` à l'adresse.
+Les mêmes fichiers servent deux sites : https://shadows-map.github.io/ (« Shadows Map ») et https://mamita-shine.github.io/ (« Mamita Shine », pour randonner au soleil). Le nom, la favicon, l'icône de raccourci et le manifeste sont choisis selon l'adresse. Les fichiers `mamita-shine-*` et `mamita-shine.webmanifest` sont ceux de Mamita Shine, les fichiers `shadows-map-*` et `shadows-map.webmanifest` ceux de Shadows Map. Les noms standard (`favicon.ico`, `favicon.svg`, `apple-touch-icon.png`, `icon-*.png`, `manifest.webmanifest`), que des navigateurs demandent d'eux-mêmes, sont ici des copies de ceux de Mamita Shine. `mamita-shine-flyer.png` (2048 px) est la même icône en grand, pour les flyers ; le site ne l'utilise pas. Pour tester ailleurs, ajouter `?app=mamita-shine` ou `?app=shadows-map` à l'adresse.
 
 ## Nouvelle version
 
