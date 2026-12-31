@@ -21,8 +21,8 @@ const APP_NAME = APP_ID === "mamita-shine" ? "Mamita Shine" : "Shadows Map";
 // (même numéro à reporter dans les « ?v= » des balises ci-dessus et des deux manifestes)
 const ICON_V = 9;
 {
-  const files = APP_ID === "mamita-shine" ? {} : { "mamita-shine-favicon.svg": "favicon.svg", "mamita-shine-icon-192.png": "icon-192.png",
-    "mamita-shine-apple-touch-icon.png": "apple-touch-icon.png", "mamita-shine.webmanifest": "manifest.webmanifest" };
+  const files = APP_ID === "mamita-shine" ? {} : { "mamita-shine-favicon.svg": "shadows-map-favicon.svg", "mamita-shine-icon-192.png": "shadows-map-icon-192.png",
+    "mamita-shine-apple-touch-icon.png": "shadows-map-apple-touch-icon.png", "mamita-shine.webmanifest": "shadows-map.webmanifest" };
   document.title = APP_NAME;
   for (const l of document.querySelectorAll("link[rel=icon], link[rel=apple-touch-icon], link[rel=manifest]")) {
     const name = l.getAttribute("href").split("?")[0];
@@ -2935,7 +2935,7 @@ function rtInit() {
 // APP_VERSION est à augmenter à chaque mise en ligne. L'app compare la sienne à celle du index.html en ligne :
 // s'il est plus récent, le bouton « ⚠ Mise à jour » apparaît ; il recharge la page depuis le serveur
 // (favoris et réglages conservés). Vérifié à l'ouverture, au retour sur l'app et toutes les 30 minutes.
-const APP_VERSION = 11;
+const APP_VERSION = 12;
 async function checkVersion() {
   try {
     const txt = await (await fetch(`./?check=${Date.now()}`, { cache: "no-store" })).text();
