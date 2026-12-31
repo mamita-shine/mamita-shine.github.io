@@ -3,27 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
-<title>Shadows Map</title>
-<link rel="icon" type="image/svg+xml" href="favicon.svg">
-<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
-<link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="manifest" href="manifest.webmanifest">
+<title>Mamita Shine</title>
+<link rel="icon" type="image/svg+xml" href="mamita-shine-favicon.svg?v=9">
+<link rel="icon" type="image/png" sizes="192x192" href="mamita-shine-icon-192.png?v=9">
+<link rel="apple-touch-icon" href="mamita-shine-apple-touch-icon.png?v=9">
+<link rel="manifest" href="mamita-shine.webmanifest?v=9">
 <meta name="theme-color" content="#1d2130">
 <script>
 // Même fichier pour deux sites : sur mamita-shine.github.io, l'app s'appelle « Mamita Shine » et prend ses
-// propres icônes et son manifeste. Pour tester ailleurs : ?app=mamita-shine ou ?app=shadows-map
+// propres icônes et son manifeste. Le HTML ci-dessus déclare directement ceux de Mamita Shine, car le navigateur
+// peut lire l'icône d'un favori avant que ce script tourne ; le script ne les remplace que pour Shadows Map.
+// Pour tester ailleurs : ?app=mamita-shine ou ?app=shadows-map
 const APP_ID = new URLSearchParams(location.search).get("app")
   || (location.hostname.startsWith("mamita-shine.") ? "mamita-shine" : "shadows-map");
 const APP_NAME = APP_ID === "mamita-shine" ? "Mamita Shine" : "Shadows Map";
 // ICON_V : à augmenter quand une icône change, pour que les navigateurs ne gardent pas l'ancienne en cache
-// (même numéro à reporter dans les « ?v= » des deux manifestes)
-const ICON_V = 8;
+// (même numéro à reporter dans les « ?v= » des balises ci-dessus et des deux manifestes)
+const ICON_V = 9;
 {
-  const files = APP_ID !== "mamita-shine" ? {} : { "favicon.svg": "mamita-shine-favicon.svg", "icon-192.png": "mamita-shine-icon-192.png",
-    "apple-touch-icon.png": "mamita-shine-apple-touch-icon.png", "manifest.webmanifest": "mamita-shine.webmanifest" };
+  const files = APP_ID === "mamita-shine" ? {} : { "mamita-shine-favicon.svg": "favicon.svg", "mamita-shine-icon-192.png": "icon-192.png",
+    "mamita-shine-apple-touch-icon.png": "apple-touch-icon.png", "mamita-shine.webmanifest": "manifest.webmanifest" };
   document.title = APP_NAME;
   for (const l of document.querySelectorAll("link[rel=icon], link[rel=apple-touch-icon], link[rel=manifest]")) {
-    const name = l.getAttribute("href");
+    const name = l.getAttribute("href").split("?")[0];
     l.setAttribute("href", `${files[name] || name}?v=${ICON_V}`);
   }
 }
@@ -2933,7 +2935,7 @@ function rtInit() {
 // APP_VERSION est à augmenter à chaque mise en ligne. L'app compare la sienne à celle du index.html en ligne :
 // s'il est plus récent, le bouton « ⚠ Mise à jour » apparaît ; il recharge la page depuis le serveur
 // (favoris et réglages conservés). Vérifié à l'ouverture, au retour sur l'app et toutes les 30 minutes.
-const APP_VERSION = 10;
+const APP_VERSION = 11;
 async function checkVersion() {
   try {
     const txt = await (await fetch(`./?check=${Date.now()}`, { cache: "no-store" })).text();
